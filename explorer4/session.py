@@ -29,6 +29,7 @@ class Session:
         self.pilot=None
         self.study=None
         self.last_episode_id=None
+        self.homebrain_episode_id=None
 
     autonomous=False      # the swarm drives (owner 'swarm'): Tank's own obstacle stop applies
 
@@ -63,6 +64,7 @@ class Session:
         self.scene=scene
         self.record_requested=record
         self.phase='preparing'
+        self.homebrain_episode_id=None
         self.thread=threading.Thread(target=self._run,args=(name,collection_id or session_id,scene),daemon=True)
         self.thread.start()
 
@@ -116,6 +118,7 @@ class Session:
                         category='correction' if command_source=='human' else 'rollout')
             elif self.record_requested:
                 writer=EpisodeWriter(name,session_id,scene,category='rollout' if self.trial_plan else self.category)
+                self.homebrain_episode_id=writer.id
             if self.trial_plan:
                 from .trials import require_physical,ReplayActions,PolicyActions
                 require_physical(self.trial_plan)

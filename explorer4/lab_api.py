@@ -34,7 +34,7 @@ class Bridge:
         stamp = sample.get('observation_timestamp_ns')
         return {'contract_version': 'homebrain.lab.v1', 'generation': self.control.generation,
                 'robot': self.control.robot, 'owner': self.control.owner,
-                'session_id': self.control.session, 'phase': self.session.phase,
+                'session_id': self.control.session, 'episode_id':getattr(self.session,'homebrain_episode_id',None), 'phase': self.session.phase,
                 'thread_active': bool(self.session.thread and self.session.thread.is_alive()),
                 'recording': self.session.record_requested, 'frames': self.session.frame_count,
                 'last_episode_id': self.session.last_episode_id, 'error': self.session.error,

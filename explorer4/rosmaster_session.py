@@ -202,7 +202,8 @@ class RosmasterSession:
         self.study = study
         with self.lock:
             self.state = {'phase': 'preparing', 'frames': 0, 'error': None, 'profile': name, 'episode': None,
-                          'hz': None, 'category': category, 'scene': scene, 'pilot': None}
+                          'hz': None, 'category': category, 'scene': scene, 'pilot': None,
+                          'native_owner':owner,'native_collection':collection}
         self.thread = threading.Thread(target=self.run, args=(owner, name, scene, category, collection, check),
                                        daemon=True)
         self.thread.start()
