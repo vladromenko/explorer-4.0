@@ -15,6 +15,7 @@ class Start(BaseModel):
     record: bool = True
     expected_generation: int
     category: str = Field(default='demonstration', pattern=r'^(demonstration|correction)$')
+    collection_id: str | None = None
 
 
 class Finish(BaseModel):
@@ -63,7 +64,8 @@ class Bridge:
                 raise PermissionError('Start cancelled by STOP during handover')
             if self.control.robot != 'tank':
                 self.control.select('tank')
-            self.session.start(body.owner, body.profile, body.scene, record=body.record, category=body.category)
+            self.session.start(body.owner, body.profile, body.scene, record=body.record,
+                               category=body.category, collection_id=body.collection_id)
         return self.status()
 
     def finish(self, body):
@@ -149,6 +151,10 @@ def install(app, control, session):
     async def control_socket(websocket: WebSocket):
         await bridge.control_socket(websocket)
 
+    from .lab_observation import install as install_observation
+    install_observation(app)
+    from .lab_collection import install as install_collection
+    install_collection(app)
     install_readback(app)
     install_simulation(app)
     return bridge
@@ -193,12 +199,13 @@ def install_simulation(app):
 
     @app.post('/api/lab/simulation/{kind}')
     def action(kind: str, body: SimulationAction):
-        allowed = {'start', 'claim', 'release', 'pause', 'profile', 'reset', 'heartbeat', 'target', 'demonstrate'}
+        allowed = {'start', 'close', 'claim', 'release', 'pause', 'profile', 'reset', 'heartbeat', 'target', 'demonstrate'}
         allowed |= {'record', 'finish'} if kind == 'individual' else {'select', 'scene', 'snapshot', 'restore', 'allocation_check'}
         if body.command not in allowed:
             raise HTTPException(422, 'Unsupported native simulation operation')
         service = simulation_service(kind)
         try:
-            return service.start() if body.command == 'start' else service.request(body.command, **body.arguments)
+            from .lab_simulation import execute
+            return execute(kind, service, body.command, body.arguments)
         except Exception as error:
             raise HTTPException(409, str(error)) from error
