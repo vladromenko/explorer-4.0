@@ -186,10 +186,17 @@ def telemetry(health,mode,notice):
         'log':(s.get('logs',[])+([operator.error] if operator.error else [])+([notice] if notice else []))[-14:]}
 
 
+LAB_ACKS={}
+
 def log_action(owner,action,value,error):
     """Every panel action and its result, so failures seen only in a browser are diagnosable."""
+    nonce=value.get('homebrain_request')
+    if isinstance(nonce,str) and len(nonce)==32 and all(character in '0123456789abcdef' for character in nonce):
+        LAB_ACKS[nonce]={'operation_id':nonce,'action':action,'status':'rejected' if error else 'accepted',
+                         'error':str(error) if error else None,'recording':recorder.status(),'at':time.time()}
+        if len(LAB_ACKS)>512:LAB_ACKS.pop(next(iter(LAB_ACKS)))
     try:
-        path=DATA/'logs/rosmaster-panel-actions.jsonl';path.parent.mkdir(parents=True,exist_ok=True)
+        path=DATA/'logs/rosmaster-panel-actions.jsonl' ;path.parent.mkdir(parents=True,exist_ok=True)
         record={'at':time.time(),'tab':owner[:8],'action':action,'error':f'{type(error).__name__}: {error}' if error else None,
                 'value':{k:v for k,v in value.items() if k in ('profile','mode','on','joint','which','outcome','plan','study')}}
         with path.open('a') as output:output.write(json.dumps(record,ensure_ascii=False)+'\n')

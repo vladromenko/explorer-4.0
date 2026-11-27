@@ -155,6 +155,11 @@ def install(app, control, session):
 
 
 def install_readback(app):
+    @app.get('/api/lab/rosmaster/operations/{identifier}')
+    def operation(identifier: str):
+        from .rosmaster_console import LAB_ACKS
+        return LAB_ACKS.get(identifier, {'operation_id':identifier,'status':'pending'})
+
     @app.get('/api/lab/recordings')
     def recordings():
         return {'episodes': catalog.rows('episodes')[:100], 'collections': collection.overview()}
