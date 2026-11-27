@@ -97,7 +97,11 @@ class Bridge:
             self.control.heartbeat(owner)
         elif packet.get('kind') == 'key':
             self.require(owner)
-            self.control.base_key(owner, packet.get('key'), packet.get('pressed') is True, 'homebrain')
+            self.control.base_key(owner, packet.get('key'), packet.get('pressed') is True,
+                                  'homebrain:'+str(packet.get('source', packet.get('key')))[:50])
+        elif packet.get('kind') == 'clear_inputs':
+            if self.control.owner == owner:
+                self.control.clear_base_inputs()
         elif packet.get('kind') == 'clear':
             if self.control.owner == owner:
                 self.control.clear_base_inputs()
