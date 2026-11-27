@@ -161,6 +161,12 @@ def install(app, control, session):
 
 
 def install_readback(app):
+    @app.get('/api/lab/capabilities')
+    def capabilities():
+        from .profiles import PROFILES, SIM_PROFILES
+        return {'profiles': PROFILES, 'simulation_profiles': SIM_PROFILES,
+                'native_owner': 'Explorer', 'catalog': '/api/lab/recordings'}
+
     @app.get('/api/lab/rosmaster/operations/{identifier}')
     def operation(identifier: str):
         from .rosmaster_console import LAB_ACKS
