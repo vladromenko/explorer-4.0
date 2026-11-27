@@ -44,6 +44,7 @@ def quality(identifier):
 
 
 def install(app):
+    install_exclusion(app)
     @app.get('/api/lab/rosmaster/status')
     def rosmaster_status():
         from .rosmaster_console import operator, recorder
@@ -63,3 +64,22 @@ def install(app):
             return quality(identifier)
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
+
+
+class Exclusion(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    collection_id: str
+
+
+def install_exclusion(app):
+    @app.post('/api/lab/quality/{identifier}/exclude')
+    def exclude(identifier: str, body: Exclusion):
+        receipt = quality(identifier)
+        with catalog.connect() as db:
+            series = db.execute('SELECT * FROM collection_series WHERE id=?',(body.collection_id,)).fetchone()
+        if not series or series['operator']!='Homebrain Lab' or not series['description'].startswith('Homebrain Lab development / '):
+            raise HTTPException(403,'Only this Homebrain development collection can be excluded')
+        if receipt.get('attempt',{}).get('series')!=body.collection_id:
+            raise HTTPException(409,'Episode does not belong to the selected native collection')
+        collection.exclude(identifier)
+        return {'episode_id':identifier,'user_excluded':True,'raw_retained':True,'source':'Explorer collection.exclude'}

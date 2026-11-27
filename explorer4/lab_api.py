@@ -78,7 +78,7 @@ class Bridge:
     async def control_socket(self, websocket):
         await websocket.accept()
         owner = 'homebrain-' + uuid.uuid4().hex
-        self.connections[owner] = time.monotonic()
+        self.connections[owner] = 0
         try:
             await websocket.send_json({'owner': owner, 'status': self.status()})
             while True:
@@ -121,6 +121,8 @@ def public_sample(sample):
 
 
 def install(app, control, session):
+    from .lab_local import LocalBoundary
+    app.add_middleware(LocalBoundary)
     bridge = Bridge(control, session)
 
     @app.get('/api/lab/status')
@@ -155,6 +157,8 @@ def install(app, control, session):
     install_observation(app)
     from .lab_collection import install as install_collection
     install_collection(app)
+    from .lab_capture import install as install_capture
+    install_capture(app)
     install_readback(app)
     install_simulation(app)
     return bridge

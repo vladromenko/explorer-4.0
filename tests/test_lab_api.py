@@ -122,3 +122,67 @@ def test_frame_age_is_source_clock_plus_round_trip():
     assert accepted.headers['X-Frame-Age-Ms'] == '11.0'
     with pytest.raises(ValueError):
         response(packet,'tank',600)
+
+
+def test_ros_generation_and_input_fence_reject_delayed_enable_and_start():
+    from explorer4.lab_ros_guard import generation
+    control = SimpleNamespace(generation=3,lock=threading.RLock(),inputs={'owner':(time.monotonic(),{})},owner=None,lease=None)
+    packet = {'homebrain_request':'a'*32,'expected_generation':2}
+    with pytest.raises(PermissionError):
+        generation(control,'owner','enable',packet)
+    packet['expected_generation'] = 3
+    assert generation(control,'owner','enable',packet) == 3
+    with pytest.raises(PermissionError):
+        generation(control,'owner','record_start',packet)
+    control.owner,control.lease='owner','native-lease'
+    assert generation(control,'owner','record_start',packet) == 3
+    control.inputs.clear()
+    with pytest.raises(PermissionError):
+        generation(control,'owner','record_start',packet)
+
+
+def test_new_transport_denies_lan_http_and_websocket_before_native_effect():
+    from explorer4.lab_local import LocalBoundary
+    calls=[]
+    async def native(scope, receive, send):
+        calls.append('native')
+    async def receive():
+        return {'type':'http.request','body':b''}
+    async def exercise():
+        packets=[]
+        async def send(packet):
+            packets.append(packet)
+        guard=LocalBoundary(native)
+        await guard({'type':'http','path':'/api/lab/record/start','client':('192.0.2.2',123)},receive,send)
+        await guard({'type':'websocket','path':'/api/lab/control','client':('192.0.2.2',123)},receive,send)
+        await guard({'type':'http','path':'/api/lab/status','client':('127.0.0.1',123)},receive,send)
+        return packets
+    packets=asyncio.run(exercise())
+    assert packets[0]['status']==403 and packets[-1]['code']==4403
+    assert calls==['native']
+
+
+def test_assisted_exclusion_cannot_modify_another_native_collection(tmp_path,monkeypatch):
+    import sqlite3
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from explorer4 import lab_collection
+    path=tmp_path/'catalog.sqlite'
+    def connect():
+        db=sqlite3.connect(path)
+        db.row_factory=sqlite3.Row
+        return db
+    with connect() as db:
+        db.execute('CREATE TABLE collection_series(id TEXT,operator TEXT,description TEXT)')
+        db.executemany('INSERT INTO collection_series VALUES(?,?,?)',[
+            ('ours','Homebrain Lab','Homebrain Lab development / placement'),('foreign','other','Other collection')])
+    calls=[]
+    monkeypatch.setattr(lab_collection.catalog,'connect',connect)
+    monkeypatch.setattr(lab_collection,'quality',lambda identifier:{'attempt':{'series':'ours'}})
+    monkeypatch.setattr(lab_collection.collection,'exclude',lambda identifier:calls.append(identifier))
+    app=FastAPI()
+    lab_collection.install_exclusion(app)
+    client=TestClient(app)
+    assert client.post('/api/lab/quality/episode/exclude',json={'collection_id':'foreign'}).status_code==403
+    assert client.post('/api/lab/quality/episode/exclude',json={'collection_id':'ours'}).json()['raw_retained']
+    assert calls==['episode']

@@ -193,7 +193,8 @@ def log_action(owner,action,value,error):
     nonce=value.get('homebrain_request')
     if isinstance(nonce,str) and len(nonce)==32 and all(character in '0123456789abcdef' for character in nonce):
         LAB_ACKS[nonce]={'operation_id':nonce,'action':action,'status':'rejected' if error else 'accepted',
-                         'error':str(error) if error else None,'recording':recorder.status(),'at':time.time()}
+                         'error':str(error) if error else None,'recording':recorder.status(),'owner':owner,
+                         'generation':operator.generation,'at':time.time()}
         if len(LAB_ACKS)>512:LAB_ACKS.pop(next(iter(LAB_ACKS)))
     try:
         path=DATA/'logs/rosmaster-panel-actions.jsonl' ;path.parent.mkdir(parents=True,exist_ok=True)
@@ -224,6 +225,7 @@ async def websocket(socket:WebSocket):
                         health=response.json()
                         payload=telemetry(health,state['mode'],state['notice'])
                 except Exception as exc:payload=telemetry({},state['mode'],'Нет связи: '+str(exc))
+                payload.update(owner=owner, homebrain_generation=operator.generation)
                 await socket.send_json(payload)
                 await asyncio.sleep(.1)
         finally:
@@ -231,6 +233,8 @@ async def websocket(socket:WebSocket):
     action_lock=asyncio.Lock();pending=[]
     async def act(action,value):
         try:
+            from .lab_ros_guard import generation as captured_generation
+            request_generation=captured_generation(operator,owner,action,value) if action in HARDWARE_ACTIONS else operator.generation
             if (recorder.active() and (recorder.plan or {}).get('kind')=='conditioned_grasp' and
                 action not in {'stop','emergency','record_finish','grasp_outcome'}):
                 raise PermissionError('Идёт одиночная проба. Сначала нажмите STOP')
@@ -253,7 +257,7 @@ async def websocket(socket:WebSocket):
                 await asyncio.to_thread(request,'/preset',{'lease':operator.lease,'name':'up'})
                 state['notice']='Рука выпрямляется'
             elif action in ('enable','prepare'):
-                generation=operator.generation
+                generation=request_generation
                 profile='prepare' if action=='prepare' else value.get('profile','rosmaster_manual')
                 if profile not in {'prepare','rosmaster_manual','rosmaster_dock','rosmaster_pick_place'}:raise ValueError('Неизвестный режим управления')
                 # Connect automatically: start the inert agent and take serial/camera if needed.
@@ -262,14 +266,14 @@ async def websocket(socket:WebSocket):
                     state['notice']='Подключение ROSMASTER…'
                     await asyncio.to_thread(request,'/acquire',{},45)
                 if generation!=operator.generation:raise RuntimeError('Включение отменено кнопкой STOP; нажмите «Включить» заново')
-                result=await asyncio.to_thread(operator.enable,owner,profile,state['mode'],value.get('observing') is True)
+                result=await asyncio.to_thread(operator.enable,owner,profile,state['mode'],value.get('observing') is True, expected_generation=generation)
                 state['notice']='Управление уже включено: двигайте клавишами (окно должно быть в фокусе)' if result=='already' else ''
             elif action in ('record_start','trial_start'):
                 from .data_safety import require_space
                 require_space()
                 if recorder.active():raise RuntimeError('Сначала закончите текущую запись')
                 plan=None
-                generation=operator.generation
+                generation=request_generation
                 if action=='trial_start':
                     from . import trials
                     plan=trials.load(str(value.get('plan','')))
@@ -299,7 +303,7 @@ async def websocket(socket:WebSocket):
                     if operator.lease:await asyncio.to_thread(operator.stop,'Переключение на задачу '+name)
                     health=await asyncio.to_thread(lambda:(ensure_agent(),request('/health'))[1])
                     if not health.get('hardware_open'):await asyncio.to_thread(request,'/acquire',{},45)
-                    await asyncio.to_thread(operator.enable,owner,motor_profile,state['mode'],value.get('observing') is True,source)
+                    await asyncio.to_thread(operator.enable,owner,motor_profile,state['mode'],value.get('observing') is True,source, expected_generation=generation)
                 recorder.start(owner,name,str(value.get('scene','scene-01'))[:60],
                                'correction' if value.get('category')=='correction' else 'demonstration',
                                str(value.get('collection') or time.strftime('%Y-%m-%d')+'-'+name)[:80],plan=plan,study=study)
@@ -369,7 +373,7 @@ async def websocket(socket:WebSocket):
                         # Same motor profile as the recording task (arm only), so «Начать запись» keeps this
                         # session and the mirror instead of restarting control (that dropped the mirror).
                         prof=value.get('profile') if value.get('profile') in ('rosmaster_pick_place','rosmaster_manual') else 'rosmaster_manual'
-                        await asyncio.to_thread(operator.enable,owner,prof,state['mode'],True)
+                        await asyncio.to_thread(operator.enable,owner,prof,state['mode'],True, expected_generation=request_generation)
                     if operator.leader_sample is None or time.monotonic()-operator.leader_sample[0]>.2:
                         await asyncio.to_thread(operator.start_leader,owner)
                         end=time.monotonic()+5
