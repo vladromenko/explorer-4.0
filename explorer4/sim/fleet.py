@@ -7,6 +7,7 @@ solver (SO's elliptic cone/impratio, 0.5 ms) is explicit in the fleet manifest.
 import copy
 import hashlib
 import json
+from pathlib import Path
 import xml.etree.ElementTree as ET
 import mujoco
 import numpy as np
@@ -25,7 +26,7 @@ OPTIONS={'timestep':'.0005','integrator':'implicitfast','iterations':'100',
          'ls_iterations':'20','cone':'elliptic','impratio':'10'}
 
 
-def build(scene='workshop', *, peer_dock=False):
+def world_root():
     root=ET.Element('mujoco',model='Explorer shared laboratory')
     ET.SubElement(root,'option',**OPTIONS)
     ET.SubElement(root,'statistic',center='.5 0 .15',extent='2.5')
@@ -34,48 +35,88 @@ def build(scene='workshop', *, peer_dock=False):
     ET.SubElement(world,'geom',name='floor',type='plane',size='0 0 .05',solref='.001 1',solimp='.95 .99 .001 .5 2')
     ET.SubElement(world,'camera',name='overview',pos='2.1 -2.6 2.4',xyaxes='.8 .6 0 -.35 .47 .8')
     laboratory(root)
-    from .room import furnish,dock_frame
-    room=furnish(root,scene,layout=PLACEMENT)
+    return root
+
+
+def build(scene='workshop', *, peer_dock=False):
+    from .room import furnish
+    from . import private_room
+    root=world_root();frozen=None;support=PLACEMENT;zones=ZONES
+    if scene in private_room.SCENES:
+        frozen=private_room.freeze(scene);private_room.prepare_root(root,frozen)
+        room=frozen['manifest'];support=room['physical_placement'];zones=frozen['placement']['zones']
+    else:
+        room=furnish(root,scene,layout=PLACEMENT)
     parent=mujoco.MjSpec.from_string(ET.tostring(root,encoding='unicode'))
+    if frozen is not None:private_room.attach(parent,frozen)
     builders={'so101':so101_model,'rosmaster':rosmaster_arm_model,'tank':lambda:(model_xml('tank')[0],None)}
     for name,builder in builders.items():
-        child=ET.fromstring(builder()[0])
-        if name=='tank':
-            dock_frame(child)
-            if peer_dock:
-                from .peer_dock import instrument_dock
-                instrument_dock(child)
-                if peer_dock == "screen":
-                    from .peer_screens import install_screen
-                    install_screen(child)
-        child.find('option').attrib.clear();child.find('option').attrib.update(OPTIONS)
-        # One shared floor, lighting and sky. MjSpec namespaces all referenced
-        # joints/meshes/equalities, including the manufacturer's mimic links.
-        body=child.find('worldbody')
-        for element in list(body):
-            if element.tag=='light' or element.get('name')=='floor':body.remove(element)
-        for element in list(child):
-            if element.tag in {'keyframe','visual','statistic'}:child.remove(element)
-        asset=child.find('asset')
-        for element in list(asset):
-            if element.tag=='texture' and element.get('type')=='skybox':asset.remove(element)
-        # The new world deliberately has the same global visual settings.
-        child.append(copy.deepcopy(visual))
-        spec=mujoco.MjSpec.from_string(ET.tostring(child,encoding='unicode'))
-        parent.attach(spec,prefix=name+'/',frame=parent.worldbody.add_frame(pos=ZONES[name]))
-    model=parent.compile()
-    manifest={'profile':'fleet_lab_sim','physics':'one MjModel / one integrated MjData',
-        'solver':OPTIONS,'room':room,'physical_placement':copy.deepcopy(PLACEMENT),'zones':{k:v.tolist() for k,v in ZONES.items()},
+        spec=robot_spec(name,builder,root.find('visual'),peer_dock,frozen is not None)
+        parent.attach(spec,prefix=name+'/',frame=parent.worldbody.add_frame(pos=zones[name]))
+    model=parent.compile();manifest=fleet_manifest(parent,room,support,zones)
+    return model,manifest
+
+
+def robot_spec(name,builder,visual,peer_dock,shared_assets=False):
+    from .room import dock_frame
+    child=ET.fromstring(builder()[0])
+    if name=='tank':
+        dock_frame(child)
+        if peer_dock:
+            from .peer_dock import instrument_dock
+            instrument_dock(child)
+            if peer_dock == 'screen':
+                from .peer_screens import install_screen
+                install_screen(child)
+    child.find('option').attrib.clear();child.find('option').attrib.update(OPTIONS)
+    body=child.find('worldbody')
+    for element in list(body):
+        if element.tag=='light' or element.get('name')=='floor':body.remove(element)
+    for element in list(child):
+        if element.tag in {'keyframe','visual','statistic'}:child.remove(element)
+    asset=child.find('asset')
+    for element in list(asset):
+        if element.tag=='texture' and element.get('type')=='skybox':asset.remove(element)
+    child.append(copy.deepcopy(visual))
+    assets=robot_assets(child,name) if shared_assets else None
+    return mujoco.MjSpec.from_string(ET.tostring(child,encoding='unicode'),assets=assets)
+
+
+def robot_assets(child,name):
+    """Freeze the existing authoritative robot files when composing with private VFS assets."""
+    compiler=child.find('compiler');settings=compiler.attrib if compiler is not None else {}
+    result={}
+    for number,item in enumerate(child.find('asset')):
+        filename=item.get('file')
+        if filename is not None:
+            source=Path(filename)
+            directory=settings.get('meshdir' if item.tag=='mesh' else 'texturedir','')
+            if not source.is_absolute():source=Path(directory)/source
+            if item.get('name') is None:item.set('name',source.stem)
+            key=f'robot_{name}_{number}'+source.suffix
+            result[key]=source.read_bytes();item.set('file',key)
+    if compiler is not None:
+        for field in ('meshdir','texturedir','assetdir'):compiler.attrib.pop(field,None)
+    identity=hashlib.sha256(b''.join(key.encode()+hashlib.sha256(raw).digest() for key,raw in sorted(result.items()))).hexdigest()
+    custom=child.find('custom')
+    if custom is None:custom=ET.SubElement(child,'custom')
+    ET.SubElement(custom,'text',name='explorer_robot_assets_sha256',data=identity)
+    return result
+
+
+def fleet_manifest(parent,room,support,zones):
+    return {'profile':'fleet_lab_sim','physics':'one MjModel / one integrated MjData',
+        'solver':OPTIONS,'room':room,'physical_placement':copy.deepcopy(support),'zones':{k:np.asarray(v).tolist() for k,v in zones.items()},
         'rosmaster_profile':PROFILES['rosmaster'],'variation':'nominal only',
         'xml_sha256':hashlib.sha256(parent.to_xml().encode()).hexdigest(),
         'limitations':['Tank uses original package CAD on an uncalibrated planar surrogate','no whole-body ROSMASTER control',
                       'separate work zones, no object handover','not calibrated to hardware']}
-    return model,manifest
 
 
 class TaskView:
-    def __init__(self,name,env,model,data):
-        self.name=name;self.env=env;self.model=model;self.data=data;self.origin=ZONES[name]
+    def __init__(self,name,env,model,data,origin=None):
+        self.name=name;self.env=env;self.model=model;self.data=data
+        self.origin=np.array(ZONES[name] if origin is None else origin,dtype=float,copy=True)
         self.q=[];self.v=[];self.free=[]
         for j in range(env.model.njnt):
             source=env.model.joint(j);dest=model.joint(name+'/'+source.name)
@@ -110,7 +151,7 @@ class FleetWorld:
 
     def __init__(self,seed=0,scene='workshop',*,peer_dock=False):
         self.model,self.manifest=build(scene,peer_dock=peer_dock);self.data=mujoco.MjData(self.model)
-        self.views={name:TaskView(name,make(profile),self.model,self.data) for name,profile in PROFILES.items()}
+        self.views={name:TaskView(name,make(profile),self.model,self.data,self.manifest['zones'][name]) for name,profile in PROFILES.items()}
         self.manifest['tasks']={name:v.env.manifest for name,v in self.views.items()}
         self.renderer=None;self.agent_renderers={};self.operator=None;self.operator_switches=0
         self.controllers={};self.last_actions={};self.lease_state={};self.scheduler_state={}

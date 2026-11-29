@@ -22,6 +22,13 @@ PRESETS={
 MASSES={'bottle':.08,'can':.15,'lemon':.07}
 
 
+def scene_catalog():
+    """Operator choices are separate from the three frozen research presets."""
+    from .private_room import catalog
+    return {**{name:{'label':value['label'],'available':True,'scope':'historical_preset'} for name,value in PRESETS.items()},
+            **catalog()}
+
+
 def vec(value):return ' '.join(str(x) for x in value)
 
 
