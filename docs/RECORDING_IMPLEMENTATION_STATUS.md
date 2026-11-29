@@ -61,11 +61,14 @@ restart or physical qualification is claimed here.
 
 Verification: 113 focused policy/transport/STOP/recording-contract regressions
 passed with physical serial and outbound connections fenced. The separate three
-synthetic ROSMASTER writer subprocess cases stopped at the unchanged 8 GiB
-storage-reserve preflight on their temporary filesystem, before writer creation;
-they are not counted as passing recorder tests. No resource or motion limit was
-relaxed. These are software checks, not a stationary hardware recording or a
-physical motion qualification.
+synthetic ROSMASTER writer cases also passed save/reopen/validation using a
+task-private temporary directory on the existing external disk, UUID
+`b9a62cc2-2d20-48e3-be98-49749df92c53`. Their native DATA/resource locks and
+caches stayed inside that temporary root; live DATA was not moved. The child
+fence rejected devices, outbound connections and writes outside the temporary
+root. Native 8 GiB start/2 GiB finalization reserves and the observation
+capture's separate 1 GiB reserve remain unchanged. These are software fixtures,
+not a stationary hardware recording or physical motion qualification.
 
 Guidance: [RECORDING_READINESS_PROMPT.md](handoffs/RECORDING_READINESS_PROMPT.md).
 Research expansion and training are postponed until the dateset is collected.
