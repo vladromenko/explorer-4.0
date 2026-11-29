@@ -23,6 +23,8 @@ def response(result, robot, elapsed_ms):
 
 
 def install(app):
+    from .lab_lidar import install as install_lidar
+    install_lidar(app)
     @app.get('/api/lab/tank/frame.jpg')
     def tank():
         from .tank import client
