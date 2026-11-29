@@ -83,15 +83,37 @@ class FleetWorker:
         self.state['requested_scene']=name
 
     def load_scene(self):
-        request=self.scene_request
-        if request is None:return
-        if self.lease.owner!=request['operator']:
-            self.pause('scene_owner_lost');return
-        replacement=FleetWorld(request['seed'],request['scene'])
-        self.world.close();self.world=replacement;self.saved=None
-        self.scene=request['scene'];self.scene_request=None
-        self.state.update(error=None,snapshot_available=False,frames=0,rgb=None,requested_scene=None)
-        self.handle.set_model(self.world.model,data=self.world.data)
+        with self.guard:
+            request=self.scene_request;selected=self.state['selected']
+            if request is None:return
+            if self.lease.owner!=request['operator']:
+                self.pause('scene_owner_lost');return
+        replacement=None
+        try:
+            replacement=FleetWorld(request['seed'],request['scene'])
+            preview=self.preview(replacement,selected)
+            if not self.replace_scene(request,replacement,preview):replacement.close()
+        except Exception as error:
+            if replacement is not None and replacement is not self.world:replacement.close()
+            with self.guard:
+                self.pause('scene_load_failed');self.state['error']=str(error)
+
+    def replace_scene(self,request,replacement,preview):
+        with self.guard:
+            self.lease.expire()
+            if self.scene_request is not request or self.lease.owner!=request['operator']:
+                return False
+            previous=self.world;self.world=replacement;self.saved=None
+            self.scene=request['scene'];self.scene_request=None;self.last_render=time.monotonic()
+            self.state.update(error=None,snapshot_available=False,frames=0,rgb=preview,requested_scene=None)
+            self.handle.set_model(self.world.model,data=self.world.data)
+        previous.close()
+        return True
+
+    def preview(self,world,selected):
+        ok,jpg=cv2.imencode('.jpg',cv2.cvtColor(world.render(selected),cv2.COLOR_RGB2BGR),[cv2.IMWRITE_JPEG_QUALITY,70])
+        if not ok:raise RuntimeError('Native simulation camera encoding failed')
+        return base64.b64encode(jpg).decode()
 
     def reset(self,payload):
         self.pause();self.lease.claim(payload.get('operator'))
@@ -125,16 +147,14 @@ class FleetWorker:
                 self.pause();self.state['error']=str(error)
 
     def tick(self,started):
+        self.load_scene()
         with self.guard:
             if self.lease.expire():self.pause('operator_heartbeat_expired')
-            try:self.load_scene()
-            except Exception as error:self.pause('scene_load_failed');self.state['error']=str(error)
             if not self.state['paused'] and self.state['mode']=='manual' and started-self.state['last_target']>.75:
                 self.pause('target_expired')
             self.advance()
             if started-self.last_render>.2 or self.state['rgb'] is None:
-                ok,jpg=cv2.imencode('.jpg',cv2.cvtColor(self.world.render(self.state['selected']),cv2.COLOR_RGB2BGR),[cv2.IMWRITE_JPEG_QUALITY,70])
-                if ok:self.state['rgb']=base64.b64encode(jpg).decode()
+                self.state['rgb']=self.preview(self.world,self.state['selected'])
                 self.last_render=started
             self.handle.sync(self.world.model,self.world.data)
 

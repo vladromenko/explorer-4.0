@@ -1,6 +1,7 @@
 """Scene changes preserve the existing single-owner, neutral-on-boundary contract."""
 from types import SimpleNamespace
 from unittest.mock import Mock
+import numpy as np
 import pytest
 from explorer4.sim import fleet_worker as module
 from explorer4.sim.ownership import OperatorLease
@@ -15,6 +16,7 @@ class World:
         self.info=Mock(return_value={'robots':{name:{'done':False} for name in self.views}})
         self.step=Mock(side_effect=lambda *_:self.info());self.restore=Mock()
         self.snapshot=Mock(side_effect=lambda:{'lease_state':dict(self.lease_state)})
+        self.render=Mock(return_value=np.zeros((16,16,3),dtype=np.uint8))
 
     def assign_operator(self,name):self.operator=name
 
@@ -105,3 +107,22 @@ def test_commands_cannot_bind_targets_to_scene_being_replaced(worker):
     command(worker,'scene',scene='my-room-baseline')
     with pytest.raises(ValueError,match='Scene loading'):command(worker,'target',target=[1,2,3,4,5,6])
     assert worker.manual is None and worker.state['paused']
+
+
+def test_heavy_scene_preparation_keeps_heartbeat_service_responsive(worker,monkeypatch):
+    import threading
+    errors=[]
+    def heartbeat():
+        try:
+            for stamp in (1.,2.,3.):
+                worker.clock[0]=stamp
+                with worker.guard:command(worker,'heartbeat')
+        except Exception as error:errors.append(str(error))
+    def build(seed,scene):
+        thread=threading.Thread(target=heartbeat);thread.start();thread.join(timeout=.5)
+        assert not thread.is_alive(),'Model preparation held the HTTP/heartbeat guard'
+        return World(seed,scene)
+    monkeypatch.setattr(module,'FleetWorld',build)
+    command(worker,'scene',scene='my-room-baseline');worker.load_scene()
+    assert not errors and worker.lease.owner=='first-operator' and worker.lease.timeout==2.
+    assert worker.world.scene=='my-room-baseline'
