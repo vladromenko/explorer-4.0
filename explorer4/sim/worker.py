@@ -8,7 +8,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cv2
-from mujoco.studio import launch_web, viewer_protocol
+from mujoco.studio import viewer_protocol
+from . import studio_viewer as launch_web
 from .factory import make,ENVIRONMENTS,EXPERTS
 from .capture import SimCapture
 from .studio import TaskCamera
