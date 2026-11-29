@@ -54,10 +54,12 @@ def request(path,value=None,timeout=2):
 
 
 def ensure_agent(wait=40):
-    """Start the inert agent unit after a robot reboot; it opens nothing until /acquire."""
+    """Health reads stay passive; service recovery requires explicit motion release."""
     try:
         request('/health');return False
     except httpx.TransportError:pass
+    from .local_work import require_motion_mode
+    require_motion_mode('rosmaster')
     cfg=json.loads((DATA/'configs/rosmaster-agent.json').read_text())
     key=Path.home()/'.ssh/rosmaster-collector'
     result=subprocess.run(['ssh','-i',str(key),'-o','BatchMode=yes','-o','ConnectTimeout=5',

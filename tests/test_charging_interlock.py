@@ -118,6 +118,43 @@ def test_cached_http_transport_rereads_policy_and_does_not_queue_motion(fleet):
     assert revoked==['cleared']*5 and calls[-1]==('POST','/session')
 
 
+@pytest.mark.parametrize('healthy',[True,False])
+def test_ros_health_failure_cannot_start_agent_while_charging(fleet,healthy):
+    request=Mock(return_value={}) if healthy else Mock(side_effect=httpx.ConnectError('offline fixture'))
+    process=Mock(side_effect=AssertionError('Must not start an onboard service'))
+    namespace={'__package__':'explorer4','request':request,'httpx':httpx,'DATA':fleet,
+        'json':json,'Path':Path,'subprocess':SimpleNamespace(run=process)}
+    exec(function('explorer4/rosmaster_control.py','ensure_agent'),namespace)
+    if healthy:assert namespace['ensure_agent']() is False
+    else:
+        with pytest.raises(PermissionError,match='Charging'):namespace['ensure_agent']()
+    request.assert_called_once_with('/health');process.assert_not_called()
+
+
+def test_ros_recovery_keeps_existing_start_path_only_after_explicit_release(fleet):
+    fleet_config.update_robot('rosmaster',motion_state='released',root=fleet)
+    (fleet/'configs/rosmaster-agent.json').write_text('{"host":"fixture","ssh_user":"fixture"}')
+    request=Mock(side_effect=[httpx.ConnectError('offline fixture'),{}])
+    process=Mock(return_value=SimpleNamespace(returncode=0,stderr=''))
+    namespace={'__package__':'explorer4','request':request,'httpx':httpx,'DATA':fleet,'json':json,'Path':Path,
+        'subprocess':SimpleNamespace(run=process),'time':SimpleNamespace(monotonic=lambda:10.)}
+    exec(function('explorer4/rosmaster_control.py','ensure_agent'),namespace)
+    assert namespace['ensure_agent']() is True
+    assert process.call_args.args[0][-1]=='systemctl --user start explorer3-rosmaster-agent.service'
+    assert request.call_count==2
+
+
+def test_tank_recovery_handoff_cannot_start_or_restore_owners_while_charging(fleet,monkeypatch):
+    from explorer4 import tank_handoff
+    process=Mock(return_value=SimpleNamespace(returncode=0,stdout='{}'))
+    monkeypatch.setattr(tank_handoff.subprocess,'run',process)
+    for action in ('enter','restore'):
+        with pytest.raises(PermissionError,match='Charging'):tank_handoff.invoke(action)
+    process.assert_not_called()
+    assert tank_handoff.invoke('status')=={}
+    assert process.call_count==1
+
+
 def test_charging_clears_tank_held_inputs_and_requires_new_acquire(fleet):
     from explorer4.control import Control
     control=Control();control.robot='tank'

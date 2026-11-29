@@ -49,6 +49,10 @@ startup starts a lidar keeper. ROSMASTER recreates its observer and its
 ExecStopPost handoff can restore saved bridge/control/camera services. A safe
 reload therefore requires a separately reviewed owner/sensor lifecycle; do not
 restart the serial bridge or construct a driver to obtain observations.
+ROSMASTER health reads remain passive: `ensure_agent()` checks charging only
+after health transport failure and before any SSH service start. Tank has no
+matching Explorer agent auto-start; its handoff fallback and native driver
+startup are guarded, and charging cancels automatic USB recovery.
 
 The resident original CubeBot `robotio` bridge remains a distinct boundary:
 `RosBridge` directly subscribes to `/cmd_vel`, `/arm6_joints` and `/arm_joint`
@@ -59,7 +63,7 @@ raw-DDS interlock, and staging code does not alter that resident bridge. Any
 future bridge reload/physical release requires its own explicit review; no such
 restart or physical qualification is claimed here.
 
-Verification: 113 focused policy/transport/STOP/recording-contract regressions
+Verification: 117 focused policy/transport/STOP/recording-contract regressions
 passed with physical serial and outbound connections fenced. The separate three
 synthetic ROSMASTER writer cases also passed save/reopen/validation using a
 task-private temporary directory on the existing external disk, UUID
