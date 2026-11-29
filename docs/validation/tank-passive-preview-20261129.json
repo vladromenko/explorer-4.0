@@ -1,0 +1,74 @@
+{
+  "scope": "Passive readback through existing authenticated native observer; software adapter acceptance only",
+  "status": "SOFTWARE_READY_FOR_ATTENDED_CHECK",
+  "deployed_by_this_task": false,
+  "service_restarts": 0,
+  "remote_writes": 0,
+  "new_device_readers": 0,
+  "new_motion_commands": 0,
+  "new_datasets": 0,
+  "diagnosis": {
+    "idle_agent_frame": "HTTP503; camera=None while armed=false and hardware_open=false",
+    "native_observers": "Both existing ROS observers return fresh native Aurora RGB and scan_raw before motor enable",
+    "missing_physical_actions_for_passive_preview": []
+  },
+  "native_camera": {
+    "topic": "/ascamera/camera_publisher/rgb0/image",
+    "dimensions": [
+      640,
+      400
+    ],
+    "boot_id": "8e379908-88e6-4005-a7f5-50984c2f5fbb",
+    "source_clock": "tank_ros_time",
+    "read_only": true,
+    "motion_commands_sent": 0,
+    "candidate_readback_samples": [
+      {
+        "sequence": 75853,
+        "source_timestamp_ns": 1795962990198000000,
+        "age_ms": 189.014,
+        "request_elapsed_ms": 140.6
+      },
+      {
+        "sequence": 75862,
+        "source_timestamp_ns": 1795962990272000000,
+        "age_ms": 184.35,
+        "request_elapsed_ms": 82.2
+      },
+      {
+        "sequence": 75871,
+        "source_timestamp_ns": 1795962990366000000,
+        "age_ms": 184.302,
+        "request_elapsed_ms": 86.1
+      }
+    ]
+  },
+  "native_lidar": {
+    "topic": "/scan_raw",
+    "frame_id": "lidar_frame",
+    "sample_count": 449,
+    "valid_count": 432,
+    "source": "native_observer",
+    "age_s": 0.110925,
+    "nearest_m": 0.1589999943971634,
+    "use": "read-only sensor display; no autonomous control authorization"
+  },
+  "retained_safety_state": {
+    "agent_armed_before": false,
+    "agent_armed_after": false,
+    "agent_hardware_open_before": false,
+    "agent_hardware_open_after": false,
+    "agent_motor_neutral_writes_before": 0,
+    "agent_motor_neutral_writes_after": 0,
+    "historical_motor_link_failure_latch": "preserved; physical STOP qualification remains required"
+  },
+  "adapter": "Existing SensorClient only; bounded primary/alternate observer request and existing agent fallback. No local or remote camera device reader is opened. Age is max(source ROS age, remote receive age, declared age) plus full request, local wait and clock uncertainty; reject beyond500ms.",
+  "mock_verification": {
+    "tests_passed": 28,
+    "outbound_sockets": "blocked",
+    "serial_acquisition": "blocked",
+    "camera_device_acquisition": "blocked",
+    "new_and_modified_functions_max_physical_lines": 40,
+    "break_continue_statements": 0
+  }
+}
