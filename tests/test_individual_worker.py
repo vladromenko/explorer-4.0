@@ -31,10 +31,16 @@ def worker(monkeypatch):
     monkeypatch.setattr(module,'make',lambda name,**kwargs:Env(name,**kwargs))
     monkeypatch.setattr(module.launch_web,'launch',Mock(return_value=Mock()))
     monkeypatch.setattr(module,'SimCapture',Capture)
+    monkeypatch.setattr(module.IndividualWorker,'preview',Mock(return_value='jpeg'))
     value=module.IndividualWorker(8036);value.clock=[0.]
     value.lease=OperatorLease(clock=lambda:value.clock[0]);value.save=Mock();value.preview=Mock(return_value='jpeg')
     value.claim({'operator':'first-operator'})
     return value
+
+
+def test_native_camera_is_initialized_before_the_worker_accepts_a_control_owner(worker):
+    assert worker.state['rgb']=='jpeg' and worker.last_render>0
+    assert worker.state['frames']==0 and worker.state['paused']
 
 
 def command(worker,name,**values):

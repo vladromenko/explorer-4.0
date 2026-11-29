@@ -30,6 +30,7 @@ class IndividualWorker:
             'requested_profile':None,'limits':self.limits(),'held_input':False,'saved_episodes':[]}
         self.capture=None;self.teacher=None;self.saving=[];self.last_render=0.;self.request=None;self.input=InputEpoch()
         self.world_id=uuid.uuid4().hex;self.timeline_id=uuid.uuid4().hex;self.last_capture_id=None
+        self.state['rgb']=self.preview(self.env);self.last_render=time.monotonic()
         self.handle=launch_web.launch(viewer_protocol.ViewerConfig(title='Explorer · MuJoCo',
             gfx='web',http_port=viewer_port,open_browser=False),plugins=[TaskCamera()])
         self.handle.set_model(self.env.model,data=self.env.data)
