@@ -21,15 +21,15 @@ class FleetWorker:
         self.world=FleetWorld();self.lease=OperatorLease();self.guard=threading.RLock()
         self.alive=threading.Event();self.alive.set()
         self.state={'paused':True,'error':None,'rgb':None,'selected':'so101','snapshot_available':False,
-                    'frames':0,'mode':'manual','last_target':0.}
-        self.saved=None;self.manual=None;self.scene='workshop';self.last_render=0.
+                    'frames':0,'mode':'manual','last_target':0.,'requested_scene':None}
+        self.saved=None;self.manual=None;self.scene='workshop';self.last_render=0.;self.scene_request=None
         self.handle=launch_web.launch(viewer_protocol.ViewerConfig(title='Explorer · shared laboratory',
             gfx='web',http_port=viewer_port,open_browser=False),plugins=[TaskCamera()])
         self.handle.set_model(self.world.model,data=self.world.data)
 
     def pause(self,reason='operator_stop'):
-        self.state.update(paused=True,mode='manual',stop_reason=reason)
-        self.manual=None;self.world.stop();self.lease.release(force=True)
+        self.state.update(paused=True,mode='manual',stop_reason=reason,requested_scene=None)
+        self.manual=None;self.scene_request=None;self.world.stop();self.lease.release(force=True)
 
     def status(self):
         return {**self.state,'owner':self.lease.owner,'world':self.world.info(),
@@ -43,6 +43,8 @@ class FleetWorker:
                   'restore':self.restore,'allocation_check':self.allocation_check}
         if name not in handlers:raise ValueError('Unknown fleet command')
         if name not in {'claim','pause','release'}:self.lease.require(token)
+        if self.scene_request and name not in {'claim','heartbeat','pause','release'}:
+            raise ValueError('Scene loading; wait for the native world to become ready')
         handlers[name](payload)
         return {'ok':True}
 
@@ -77,9 +79,18 @@ class FleetWorker:
         if not entry or entry.get('available') is not True:
             raise ValueError(entry.get('reason','Unknown scene') if entry else 'Unknown scene')
         self.pause();self.lease.claim(payload.get('operator'))
-        replacement=FleetWorld(int(payload.get('seed',0)),name)
-        self.world.close();self.world=replacement;self.saved=None;self.scene=name
-        self.state.update(error=None,snapshot_available=False,frames=0,rgb=None)
+        self.scene_request={'scene':name,'seed':int(payload.get('seed',0)),'operator':payload.get('operator')}
+        self.state['requested_scene']=name
+
+    def load_scene(self):
+        request=self.scene_request
+        if request is None:return
+        if self.lease.owner!=request['operator']:
+            self.pause('scene_owner_lost');return
+        replacement=FleetWorld(request['seed'],request['scene'])
+        self.world.close();self.world=replacement;self.saved=None
+        self.scene=request['scene'];self.scene_request=None
+        self.state.update(error=None,snapshot_available=False,frames=0,rgb=None,requested_scene=None)
         self.handle.set_model(self.world.model,data=self.world.data)
 
     def reset(self,payload):
@@ -116,6 +127,8 @@ class FleetWorker:
     def tick(self,started):
         with self.guard:
             if self.lease.expire():self.pause('operator_heartbeat_expired')
+            try:self.load_scene()
+            except Exception as error:self.pause('scene_load_failed');self.state['error']=str(error)
             if not self.state['paused'] and self.state['mode']=='manual' and started-self.state['last_target']>.75:
                 self.pause('target_expired')
             self.advance()

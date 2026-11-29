@@ -38,6 +38,9 @@ def test_private_scene_selection_clears_held_input_and_snapshot_without_losing_o
     previous=worker.world;worker.manual={'tank':[.1,0]};worker.saved={'old':True}
     worker.state.update(paused=False,snapshot_available=True)
     command(worker,'scene',scene='my-room-baseline')
+    assert worker.world is previous and worker.state['requested_scene']=='my-room-baseline'
+    previous.close.assert_not_called()
+    worker.load_scene()
     assert worker.world.scene=='my-room-baseline' and worker.scene=='my-room-baseline'
     assert worker.state['paused'] and worker.manual is None and worker.saved is None
     assert worker.lease.owner=='first-operator' and not worker.state['snapshot_available']
@@ -78,3 +81,27 @@ def test_expired_lease_clears_manual_target_before_any_physics(worker):
     worker.world.step.assert_not_called()
     assert worker.manual is None and worker.state['paused'] and worker.lease.owner is None
     assert worker.state['stop_reason']=='operator_heartbeat_expired'
+
+
+def test_scene_renderer_close_occurs_on_worker_thread_not_http_thread(worker):
+    import threading
+    main=threading.get_ident();closed=[]
+    worker.world.close=Mock(side_effect=lambda:closed.append(threading.get_ident()))
+    thread=threading.Thread(target=lambda:command(worker,'scene',scene='my-room-baseline'))
+    thread.start();thread.join()
+    assert not closed
+    worker.load_scene()
+    assert closed==[main]
+
+
+def test_release_cancels_queued_scene_and_prevents_delayed_replacement(worker):
+    previous=worker.world;command(worker,'scene',scene='my-room-baseline')
+    command(worker,'release');worker.load_scene()
+    assert worker.world is previous and worker.scene_request is None
+    previous.close.assert_not_called()
+
+
+def test_commands_cannot_bind_targets_to_scene_being_replaced(worker):
+    command(worker,'scene',scene='my-room-baseline')
+    with pytest.raises(ValueError,match='Scene loading'):command(worker,'target',target=[1,2,3,4,5,6])
+    assert worker.manual is None and worker.state['paused']
