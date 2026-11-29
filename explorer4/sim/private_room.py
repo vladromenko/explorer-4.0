@@ -140,6 +140,7 @@ def catalog_entry(scene):
 
 def prepare_root(root, frozen):
     from .room import vec
+    room_placement.default_view(root,frozen['placement']['viewer'])
     world = root.find('worldbody')
     world.remove(world.find("geom[@name='floor']"))
     world.remove(world.find("camera[@name='overview']"))

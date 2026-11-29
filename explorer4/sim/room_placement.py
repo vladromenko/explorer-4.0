@@ -50,6 +50,21 @@ def viewer(value):
     return result
 
 
+def default_view(root,value):
+    """Use native model defaults as well: spectator cameras do not follow the host plugin."""
+    framing=viewer(value)
+    from .room import vec
+    statistic=root.find('statistic')
+    if statistic is None:statistic=ET.SubElement(root,'statistic')
+    statistic.set('center',vec(framing['lookat']))
+    statistic.set('extent',str(framing['distance']/1.5))
+    visual=root.find('visual')
+    if visual is None:visual=ET.SubElement(root,'visual')
+    global_=visual.find('global')
+    if global_ is None:global_=ET.SubElement(visual,'global')
+    for name in ('azimuth','elevation'):global_.set(name,str(framing[name]))
+
+
 def support(value):
     height = value['zones']['so101'][2]
     return {'version':1,'source':'private room reconstruction; simulation placement only',

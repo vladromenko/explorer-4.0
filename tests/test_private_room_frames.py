@@ -121,6 +121,16 @@ def test_optional_task_camera_framing_uses_validated_private_model_text(composed
     assert (camera.distance,camera.azimuth,camera.elevation)==(5,135,-65)
 
 
+def test_native_spectator_free_camera_starts_with_the_same_declared_room_framing(composed):
+    model,_=composed;camera=mujoco.MjvCamera()
+    mujoco.mjv_defaultFreeCamera(model,camera)
+    framing=fixture_placement()['viewer']
+    np.testing.assert_allclose(camera.lookat,framing['lookat'])
+    assert camera.distance==pytest.approx(framing['distance'])
+    assert camera.azimuth==pytest.approx(framing['azimuth'])
+    assert camera.elevation==pytest.approx(framing['elevation'])
+
+
 def test_historical_camera_fallback_stays_unchanged_and_invalid_optional_text_does_not_take_over(private_assets):
     model=mujoco.MjModel.from_xml_string(ROBOT)
     camera=SimpleNamespace(lookat=np.zeros(3),distance=0,azimuth=0,elevation=0)
