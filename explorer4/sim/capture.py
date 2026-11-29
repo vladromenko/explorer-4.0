@@ -52,7 +52,7 @@ class SimCapture:
                 'applied_command':env.applied_command(),
                 'task_phase':env.phase,'seed':self.meta['seed'],'lineage':self.meta['lineage']}
         if annotations:
-            if set(annotations)-{'expert_action','noise_sigma','noise_delta','training_label'}:raise ValueError('Unknown expert annotation')
+            if set(annotations)-{'expert_action','noise_sigma','noise_delta','training_label','input_receipt'}:raise ValueError('Unknown expert annotation')
             sample.update(annotations)
         self.rows.write(json.dumps(sample)+'\n')
         self.count+=1

@@ -218,9 +218,9 @@ def test_native_app_sim_plugins_hot_reload_and_foreign_bind_hook_are_rejected(mo
         adapter.launch()
 
 
-def test_worker_seams_keep_the_existing_bodies_and_expose_only_task_camera():
+def test_worker_seams_expose_only_task_camera_through_the_fenced_native_adapter():
     root = Path(__file__).resolve().parents[1]
-    for name in ('worker.py','fleet_worker.py'):
+    for name in ('individual_worker.py','fleet_worker.py'):
         tree = ast.parse((root/'explorer4/sim'/name).read_text())
         seam = [node for node in tree.body if isinstance(node,ast.ImportFrom) and node.module is None]
         assert any(node.level==1 and any(item.name=='studio_viewer' and item.asname=='launch_web'

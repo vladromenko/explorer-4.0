@@ -188,6 +188,8 @@ def handler(worker):
 
 
 def run(api_port,viewer_port):
+    from .isolation import install
+    install(api_port,viewer_port,'explorer4.sim.fleet_worker')
     worker=FleetWorker(viewer_port)
     signal.signal(signal.SIGTERM,lambda *_:worker.alive.clear())
     server=ThreadingHTTPServer(('127.0.0.1',api_port),handler(worker))

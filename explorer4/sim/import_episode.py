@@ -27,6 +27,8 @@ def ingest(root,review=None):
         from explorer4.noise_demonstrations import validate_review
         validate_review(root,review or {});meta.update(training_eligible=True,review=review)
     elif meta.get('training_label') is not None:raise ValueError('Unexpected expert target override')
+    from .recording_intent import validate as validate_intent
+    validate_intent(meta)
     if (root/'imported.json').exists():
         return json.loads((root/'imported.json').read_text())
     writer=EpisodeWriter(meta['profile'],meta['session'],meta['scene'],
@@ -43,7 +45,8 @@ def ingest(root,review=None):
         writer.add(sample)
     ident=writer.finish(meta['outcome'],meta)
     result=validate(ident,domain='sim')
-    (root/'imported.json').write_text(json.dumps(result,indent=2))
+    from explorer4.fleet_config import atomic_write
+    atomic_write(root/'imported.json',result)
     return result
 
 

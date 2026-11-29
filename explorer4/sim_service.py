@@ -30,10 +30,11 @@ class SimulatorProcess:
             except urllib.error.URLError:api_ready=False
             if not api_ready and (self.process is None or self.process.poll() is not None):
                 (DATA/'logs').mkdir(parents=True,exist_ok=True)
+                from .sim.isolation import environment
                 with (DATA/'logs'/f'{self.label}.log').open('a') as log:
                     self.process=subprocess.Popen([str(ROOT/'.venv-sim/bin/python'),'-m',self.module,
                         '--api-port',str(self.api_port),'--viewer-port',str(self.viewer_port)],cwd=ROOT,
-                        env={**offline_environment(),'MUJOCO_GL':'egl','OPENBLAS_NUM_THREADS':'1'},stdout=log,stderr=subprocess.STDOUT)
+                        env={**offline_environment(),**environment(self.module),'MUJOCO_GL':'egl','OPENBLAS_NUM_THREADS':'1'},stdout=log,stderr=subprocess.STDOUT)
         deadline=time.monotonic()+30
         while time.monotonic()<deadline:
             try:

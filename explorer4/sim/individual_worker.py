@@ -1,0 +1,224 @@
+"""The existing individual simulator and native recorder, with explicit capture actors."""
+import base64
+import json
+import subprocess
+import threading
+import time
+import uuid
+import cv2
+import numpy as np
+from mujoco.studio import viewer_protocol
+from . import studio_viewer as launch_web
+from .capture import SimCapture
+from .factory import make,ENVIRONMENTS,EXPERTS
+from .ownership import OperatorLease
+from .recording_intent import intent
+from .input_epoch import InputEpoch
+from .isolation import policy as isolation_policy
+from .studio import TaskCamera
+from explorer4.paths import ROOT,offline_environment
+from explorer4.profiles import profile as profile_contract
+
+
+class IndividualWorker:
+    def __init__(self,viewer_port):
+        self.env=make('so101_pick_place_sim');self.guard=threading.RLock();self.lease=OperatorLease()
+        self.alive=threading.Event();self.alive.set()
+        self.state={'paused':True,'error':None,'target':self.env.neutral_action(),'last_input':0.,
+            'seed':0,'rgb':None,'frames':0,'outcome':None,'recording':False,'recording_frames':0,
+            'finalizing':False,'episode':None,'profile':self.env.profile,'controller':'manual',
+            'requested_profile':None,'limits':self.limits(),'held_input':False,'saved_episodes':[]}
+        self.capture=None;self.teacher=None;self.saving=[];self.last_render=0.;self.request=None;self.input=InputEpoch()
+        self.world_id=uuid.uuid4().hex;self.timeline_id=uuid.uuid4().hex;self.last_capture_id=None
+        self.handle=launch_web.launch(viewer_protocol.ViewerConfig(title='Explorer · MuJoCo',
+            gfx='web',http_port=viewer_port,open_browser=False),plugins=[TaskCamera()])
+        self.handle.set_model(self.env.model,data=self.env.data)
+
+    def limits(self):return [self.env.action_space.low.tolist(),self.env.action_space.high.tolist()]
+
+    def status(self):
+        cfg=profile_contract(self.env.profile)
+        return {**self.state,'owner':self.lease.owner,'observation':self.env.observation()['state'].tolist(),'isolation':isolation_policy(),
+                'task':self.env.info(),'world_id':self.world_id,'timeline_id':self.timeline_id,
+                'control_schema':{key:cfg.get(key) for key in ('channels','units','state_channels','state_units')},
+                'snapshot_monotonic_ns':time.monotonic_ns(),'input_epoch':self.input.value,
+                'recording_frames':self.capture.count if self.capture is not None else self.state['recording_frames']}
+
+    def command(self,payload):
+        name=payload['command'];token=payload.get('operator')
+        handlers={'claim':self.claim,'heartbeat':self.heartbeat,'release':self.release,'pause':self.pause_command,
+            'profile':self.profile,'demonstrate':self.demonstrate,'record':self.record,'finish':self.finish,
+            'reset':self.reset,'target':self.target,'neutral':self.neutral,'input':self.protected_input}
+        if name not in handlers:raise ValueError('Unknown simulation command')
+        if name=='finish' and self.capture is None:return {'ok':True,'paused':self.state['paused']}
+        if name not in {'claim','pause','release'}:self.lease.require(token)
+        if self.request is not None and name not in {'claim','pause','release','heartbeat'}:
+            raise ValueError('Model loading; wait for the native scene')
+        handlers[name](payload)
+        return {'ok':True,'paused':self.state['paused']}
+
+    def claim(self,payload):
+        if self.lease.expire():self.pause('operator_heartbeat_expired')
+        previous=self.lease.owner;self.lease.claim(payload.get('operator'))
+        if previous!=self.lease.owner:
+            self.finish_capture('aborted','control_owner_changed');self.hold('fresh_owner')
+
+    def heartbeat(self,payload):pass
+    def pause_command(self,payload):self.pause('explicit_pause')
+
+    def release(self,payload):
+        if self.lease.owner==payload.get('operator'):self.pause('control_owner_released')
+
+    def hold(self,reason):
+        self.input.reset()
+        target=self.env.neutral_action();prepared=self.env.prepare_action(target)
+        self.env.pending=np.array(prepared,copy=True);self.env.filtered=np.array(prepared,copy=True)
+        self.state.update(target=list(target),held_input=False,last_input=time.monotonic(),
+            input_receipt={'reason':reason,'accepted_monotonic_ns':time.monotonic_ns(),'clock':'host_monotonic_ns'})
+
+    def neutral(self,payload):self.hold('input_released')
+
+    def pause(self,reason):
+        self.hold(reason);self.state.update(paused=True,controller='manual',stop_reason=reason,requested_profile=None)
+        self.teacher=None;self.request=None;self.lease.release(force=True)
+        self.finish_capture('aborted',reason)
+
+    def profile(self,payload):
+        name=payload['profile']
+        if name not in ENVIRONMENTS:raise ValueError('Unsupported simulation profile')
+        if name==self.env.profile:return
+        self.pause('profile_changed');self.lease.claim(payload.get('operator'))
+        self.request={'profile':name,'operator':payload.get('operator'),'variation':self.env.variation_mode}
+        self.state['requested_profile']=name
+
+    def load_profile(self):
+        with self.guard:request=self.request
+        if request is None:return
+        replacement=None
+        try:
+            replacement=make(request['profile'],variation=request['variation'])
+            preview=self.preview(replacement)
+            with self.guard:
+                self.lease.expire()
+                accepted=self.request is request and self.lease.owner==request['operator']
+                if accepted:
+                    previous=self.env;self.env=replacement;self.request=None;self.last_capture_id=None
+                    self.world_id=uuid.uuid4().hex;self.timeline_id=uuid.uuid4().hex
+                    self.state.update(profile=replacement.profile,requested_profile=None,target=replacement.neutral_action(),
+                        limits=self.limits(),frames=0,rgb=preview,outcome=None,episode=None)
+                    self.last_render=time.monotonic();self.handle.set_model(replacement.model,data=replacement.data)
+                elif self.request is request:
+                    self.request=None;self.state.update(requested_profile=None,error='Profile loading cancelled: control owner lost')
+            if accepted:previous.close()
+            else:replacement.close()
+        except Exception as error:
+            if replacement is not None and replacement is not self.env:replacement.close()
+            with self.guard:self.pause('profile_load_failed');self.state['error']=str(error)
+
+    def demonstrate(self,payload):
+        if self.capture is not None or self.state['finalizing']:raise ValueError('Finish recording first')
+        self.reset(payload);self.teacher=EXPERTS[self.env.profile](self.env)
+        self.state.update(paused=False,controller='scripted_expert',last_input=time.monotonic())
+
+    def reset(self,payload):
+        self.finish_capture('aborted','scene_reset');self.teacher=None
+        seed=int(payload.get('seed',0))
+        self.env.reset(seed=seed,options={'variation':payload.get('variation',self.env.variation_mode)})
+        self.timeline_id=uuid.uuid4().hex;self.last_capture_id=None
+        self.state.update(seed=seed,paused=True,controller='manual',error=None,outcome=None,frames=0,episode=None)
+        self.hold('scene_reset');self.handle.set_model(self.env.model,data=self.env.data)
+
+    def target(self,payload):
+        if self.teacher is not None:raise ValueError('Stop the scripted demonstration first')
+        target=np.asarray(payload['target'],dtype=float)
+        if target.shape!=self.env.action_space.shape or not np.isfinite(target).all():
+            raise ValueError('Invalid finite simulation action vector')
+        if self.state['outcome']:raise ValueError('Task finished; reset the scene')
+        self.state.update(target=np.clip(target,self.env.action_space.low,self.env.action_space.high).tolist(),
+            last_input=time.monotonic(),paused=False,held_input=True,
+            input_receipt={'accepted_monotonic_ns':time.monotonic_ns(),'clock':'host_monotonic_ns','protocol':'legacy_target'})
+
+    def protected_input(self,payload):
+        receipt=self.input.accept(payload)
+        self.target(payload);self.state['input_receipt']=receipt
+
+    def record(self,payload):
+        if self.capture is not None or self.state['finalizing']:raise ValueError('Recording is active or saving')
+        provenance=intent(payload,self.state['controller'])
+        capture=SimCapture(self.env,self.state['seed'],provenance['command_source'])
+        capture.meta.update(provenance,control_owner=self.lease.owner,simulation_world_id=self.world_id,
+            timeline_id=self.timeline_id,episode_start_simulation_ns=round(self.env.elapsed*1e9))
+        self.capture=capture;self.last_capture_id=capture.ident
+        self.state.update(recording=True,recording_frames=0,episode=None,capture_class=provenance['capture_class'],
+                          recording_actor=provenance['recording_actor'])
+        if self.state['paused']:self.hold('recording_started_neutral');self.state['paused']=False
+
+    def finish(self,payload):
+        technical=self.capture is not None and self.capture.meta.get('capture_class')=='TECHNICAL'
+        outcome='aborted' if technical else 'success' if self.env.info()['success'] else 'failure'
+        self.finish_capture(outcome,'technical_check_finished' if technical else 'operator_finished')
+        self.state.update(paused=True,controller='manual');self.teacher=None;self.hold('recording_finished')
+
+    def finish_capture(self,outcome,reason):
+        if self.capture is None:return
+        pending=self.capture;self.capture=None
+        try:
+            if pending.meta.get('capture_class')=='TECHNICAL':
+                pending.meta['native_task_observation']=outcome;outcome='aborted'
+            else:pending.meta['task_outcome']=outcome
+            root=pending.finish(outcome,reason)
+        except Exception as error:
+            self.state.update(recording=False,finalizing=False,paused=True,error='Capture retained: '+str(error));return
+        self.state.update(recording=False,recording_frames=pending.count,finalizing=True)
+        thread=threading.Thread(target=self.save,args=(pending,root),daemon=False)
+        self.saving.append(thread);thread.start()
+
+    def save(self,pending,root):
+        try:
+            with (root/'import.log').open('w') as log:
+                subprocess.run([str(ROOT/'.venv/bin/python'),'-m','explorer4.sim.import_episode',str(root)],
+                    env=offline_environment(),stdout=log,stderr=subprocess.STDOUT,check=True)
+            result=json.loads((root/'imported.json').read_text())
+            with self.guard:
+                entry={'episode_id':result['episode_id'],'capture_id':pending.ident,'profile':pending.meta['profile'],
+                       'world_id':pending.meta['simulation_world_id'],'capture_class':pending.meta['capture_class']}
+                self.state['saved_episodes'].append(entry)
+                if self.last_capture_id==pending.ident:self.state['episode']=result['episode_id']
+        except Exception as error:
+            with self.guard:self.state['error']=str(error)+'; '+str(root/'import.log')
+        finally:
+            with self.guard:self.state['finalizing']=False
+
+    def advance(self):
+        if self.state['paused']:return
+        try:
+            if self.teacher is not None:self.state['target']=self.teacher.action().tolist()
+            if self.capture is not None:self.capture.add(self.env,self.state['target'],annotations={'input_receipt':self.state.get('input_receipt',{})})
+            _,_,terminated,truncated,info=self.env.step(self.state['target']);self.state['frames']+=1
+            if terminated or truncated:
+                technical=self.capture is not None and self.capture.meta.get('capture_class')=='TECHNICAL'
+                self.state.update(paused=True,outcome='technical_check_finished' if technical else info['outcome'],controller='manual');self.teacher=None
+                self.finish_capture(info['outcome'],info['termination_reason'])
+        except Exception as error:
+            self.pause('technical_error');self.state.update(outcome='aborted',error=str(error))
+
+    def preview(self,env):
+        ok,jpg=cv2.imencode('.jpg',cv2.cvtColor(env.render(),cv2.COLOR_RGB2BGR),[cv2.IMWRITE_JPEG_QUALITY,75])
+        if not ok:raise RuntimeError('Camera encoding failed')
+        return base64.b64encode(jpg).decode()
+
+    def tick(self,started):
+        self.load_profile()
+        with self.guard:
+            if self.lease.expire():self.pause('operator_heartbeat_expired')
+            if self.teacher is None and self.state['held_input'] and started-self.state['last_input']>.75:
+                self.hold('input_expired')
+            self.advance()
+            if started-self.last_render>.15 or self.state['rgb'] is None:
+                self.state['rgb']=self.preview(self.env);self.last_render=started
+            self.handle.sync(self.env.model,self.env.data)
+
+    def close(self):
+        with self.guard:self.pause('worker_shutdown')
+        self.handle.close();self.env.close()
+        for thread in self.saving:thread.join(timeout=60)

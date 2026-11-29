@@ -155,80 +155,88 @@ class EpisodeWriter:
         self.sensor_archive=None
 
     def add(self, sample: dict):
+        image,command_source=self._checked_sample(sample)
+        from .noise_demonstrations import training_target
+        target=training_target(sample,domain=self.domain,label=self.training_label)
+        frame={'observation.state':np.asarray(sample['observation.state'],dtype=np.float32),
+               'action':np.asarray(target,dtype=np.float32),
+               'observation.images.'+self.camera:image['image'],'task':self.cfg['task']}
+        sensor_ref=self._environment_frame(sample,frame)
+        self.ds.add_frame(frame)
+        self._write_record(sample,image,command_source,sensor_ref)
+        self.frames+=1
+        if self.collection_context:self._collection_progress(sample,image)
+
+    def _checked_sample(self,sample):
         if self.domain=='real' and time.monotonic()-self.disk_checked_at>.5:
             from .data_safety import require_space
-            require_space(starting=False)
-            self.disk_checked_at=time.monotonic()
+            require_space(starting=False);self.disk_checked_at=time.monotonic()
         image=sample['images'][self.camera]
-        command_source=sample.get('command_source','policy' if self.category=='rollout' else 'human')
-        if command_source not in ({'human','policy','safety'} if self.domain=='real' else {'human','policy','safety','scripted_expert','ppo_expert'}):
-            raise ValueError('Unknown command source')
-        if self.command_source is not None and self.command_source!=command_source:
+        source=sample.get('command_source','policy' if self.category=='rollout' else 'human')
+        allowed={'human','policy','safety'}
+        if self.domain!='real':allowed|={'scripted_expert','ppo_expert','technical_agent','unknown'}
+        if source not in allowed:raise ValueError('Unknown command source')
+        if self.command_source is not None and self.command_source!=source:
             raise ValueError('Finish the segment before changing command source; action chunks cannot cross it')
-        self.command_source=command_source
+        self.command_source=source
         if self.initial_state is None:self.initial_state=list(sample['observation.state'])
         timestamp=sample['observation_timestamp_ns']
-        if timestamp<=self.last_observation:
-            raise ValueError('Noncausal observation/action sequence')
-        validate_timing(sample)
-        self.last_observation=timestamp
+        if timestamp<=self.last_observation:raise ValueError('Noncausal observation/action sequence')
+        validate_timing(sample);self.last_observation=timestamp
         state=sample['observation.state'];action=sample['action']
         if len(state)!=len(self.cfg.get('state_channels',self.cfg['channels'])) or len(action)!=len(self.cfg['channels']):
             raise ValueError('State/action channel contract mismatch')
         if not np.isfinite(state).all() or not np.isfinite(action).all():raise ValueError('Nonfinite state/action')
-        rgb=image['image']
-        from .noise_demonstrations import training_target
-        target=training_target(sample,domain=self.domain,label=self.training_label)
-        frame={'observation.state':np.asarray(sample['observation.state'],dtype=np.float32),
-                           'action':np.asarray(target,dtype=np.float32),
-                           'observation.images.'+self.camera:rgb,'task':self.cfg['task']}
-        sensor_ref=None
-        if self.cfg.get('environment_channels'):
-            from .sensors import SensorArchive,environment_features
-            packet=sample.get('_sensor_packet')
-            if packet is None or packet['received_ns']>timestamp:raise ValueError('Missing or future sensor packet')
-            vector=environment_features(packet,timestamp)
-            if len(vector)!=len(self.cfg['environment_channels']) or not np.allclose(vector,sample['observation.environment_state']):
-                raise ValueError('Environment feature contract mismatch')
-            if self.sensor_archive is None:self.sensor_archive=SensorArchive(self.root/'sensors',robot=self.cfg['robot'])
-            self.sensor_archive.add(packet)
-            sensor_ref=f'sensors/{self.sensor_archive.count-1:06}.npz'
-            frame['observation.environment_state']=vector
-        self.ds.add_frame(frame)
-        record={k:v for k,v in sample.items() if k not in {'images','_sensor_packet'}}
+        return image,source
+
+    def _environment_frame(self,sample,frame):
+        if not self.cfg.get('environment_channels'):return None
+        from .sensors import SensorArchive,environment_features
+        packet=sample.get('_sensor_packet')
+        if packet is None or packet['received_ns']>sample['observation_timestamp_ns']:
+            raise ValueError('Missing or future sensor packet')
+        vector=environment_features(packet,sample['observation_timestamp_ns'])
+        if len(vector)!=len(self.cfg['environment_channels']) or not np.allclose(vector,sample['observation.environment_state']):
+            raise ValueError('Environment feature contract mismatch')
+        if self.sensor_archive is None:self.sensor_archive=SensorArchive(self.root/'sensors',robot=self.cfg['robot'])
+        self.sensor_archive.add(packet)
+        frame['observation.environment_state']=vector
+        return f'sensors/{self.sensor_archive.count-1:06}.npz'
+
+    def _write_record(self,sample,image,command_source,sensor_ref):
+        record={key:value for key,value in sample.items() if key not in {'images','_sensor_packet'}}
         if sensor_ref:record['sensor_packet']=sensor_ref
         record.update(domain=self.domain,episode_id=self.id,frame_index=self.frames,robot_id=self.robot_id,task_id=self.name,
                       session_id=self.session,scene_id=self.scene,command_source=command_source,
                       measured_response_kind=sample.get('measured_response_kind','unknown'),
                       battery_voltage=sample.get('battery_voltage'),battery_source=sample.get('battery_source','unavailable'),
-                      camera={k:v for k,v in image.items() if k not in {'rgb','bgr','image'}},
+                      camera={key:value for key,value in image.items() if key not in {'rgb','bgr','image'}},
                       camera_source_timestamp=image.get('source_timestamp_ns'),
                       camera_source_timestamp_status=('simulation_clock' if self.domain=='sim' else 'driver_timestamp') if 'source_timestamp_ns' in image else 'unavailable',
                       clock_domain='simulation_monotonic_ns' if self.domain=='sim' else 'fixture' if self.domain=='fixture' else 'homebrain_monotonic_ns')
         self.sidecar.write(json.dumps(record)+'\n')
-        self.frames+=1
-        if self.collection_context:
-            voltage=sample.get('battery_voltage')
-            if isinstance(voltage,(float,int)) and np.isfinite(voltage):self.collection_batteries.append(float(voltage))
-            self.collection_streams['actions']=self.frames
-            sequence=image.get('sequence')
-            if sequence!=self.collection_camera_last:
-                self.collection_streams['camera']=self.collection_streams.get('camera',0)+1
-                self.collection_camera_last=sequence
-            if sample.get('control_limits'):self.collection_limits=sample['control_limits']
-            if sample.get('_sensor_packet'):
-                for key,value in sample['_sensor_packet']['meta']['streams'].items():
-                    count=value.get('frame_count')
-                    if isinstance(count,int):
-                        origin=self.collection_origins.setdefault(key,count)
-                        self.collection_streams[key]=max(0,count-origin+1)
-                    else:self.collection_streams[key]=None
-            if time.monotonic()-self.collection_progress_at>=.5:
-                # Off the recording thread: a database lock wait here delayed frames by 0.5-2.5 s.
-                from . import collection
-                self.collection_progress_at=time.monotonic()
-                if self.progress_future is None or self.progress_future.done():
-                    self.progress_future=collection._progress_pool.submit(collection.progress,self.id,self.frames,dict(self.collection_streams))
+
+    def _collection_progress(self,sample,image):
+        voltage=sample.get('battery_voltage')
+        if isinstance(voltage,(float,int)) and np.isfinite(voltage):self.collection_batteries.append(float(voltage))
+        self.collection_streams['actions']=self.frames
+        sequence=image.get('sequence')
+        if sequence!=self.collection_camera_last:
+            self.collection_streams['camera']=self.collection_streams.get('camera',0)+1
+            self.collection_camera_last=sequence
+        if sample.get('control_limits'):self.collection_limits=sample['control_limits']
+        if sample.get('_sensor_packet'):
+            for key,value in sample['_sensor_packet']['meta']['streams'].items():
+                count=value.get('frame_count')
+                if isinstance(count,int):
+                    origin=self.collection_origins.setdefault(key,count)
+                    self.collection_streams[key]=max(0,count-origin+1)
+                else:self.collection_streams[key]=None
+        if time.monotonic()-self.collection_progress_at>=.5:
+            from . import collection
+            self.collection_progress_at=time.monotonic()
+            if self.progress_future is None or self.progress_future.done():
+                self.progress_future=collection._progress_pool.submit(collection.progress,self.id,self.frames,dict(self.collection_streams))
 
     def finish(self, outcome: str, provenance: dict):
         from . import collection

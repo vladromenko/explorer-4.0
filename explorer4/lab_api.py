@@ -213,6 +213,8 @@ class SimulationAction(BaseModel):
 
 
 def install_simulation(app):
+    from .episode_playback import install as install_playback
+    install_playback(app)
     @app.get('/api/lab/simulation/{kind}')
     def status(kind: str):
         try:
@@ -223,7 +225,7 @@ def install_simulation(app):
     @app.post('/api/lab/simulation/{kind}')
     def action(kind: str, body: SimulationAction):
         allowed = {'start', 'close', 'claim', 'release', 'pause', 'profile', 'reset', 'heartbeat', 'target', 'demonstrate'}
-        allowed |= {'record', 'finish'} if kind == 'individual' else {'select', 'scene', 'snapshot', 'restore', 'allocation_check'}
+        allowed |= {'record', 'finish', 'neutral', 'input'} if kind == 'individual' else {'select', 'scene', 'snapshot', 'restore', 'allocation_check'}
         if body.command not in allowed:
             raise HTTPException(422, 'Unsupported native simulation operation')
         service = simulation_service(kind)

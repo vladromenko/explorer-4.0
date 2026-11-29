@@ -112,3 +112,27 @@ Total world TF. Interplatform transfer of items is not permitted.
 After the "nothing to run" was ordered, the code did not re-run or physically run.
 Previous /browser PASS does not confirm new geometry; it is retained
 As historical evidence, re-entry is pending.
+## Interactive Homebrain adapter
+
+The individual worker retains the original model factory, physics, native camera,
+SimCapture and official LeRobot import. Common-interface input adds a native
+snapshot age, monotonically ordered sequence and ownership epoch; release clears
+obsolete pending/filtered targets and invalidates old packets. The legacy native
+target endpoint remains separate. No physical limits or calibrated data change.
+
+Interactive recordings declare their actor and class. Automated checks use
+`codex_agent`, `TECHNICAL`, `technical_agent`, unknown task outcome and
+`training_eligible=false`; they cannot become human demonstrations. Native save
+and readback complete before an episode identifier is reported. The read-only
+episode receipt, bounded sidecar windows and existing camera MP4 support common
+replay without opening a controller. Losing the owner, resetting or changing a
+profile explicitly ends the active recording and retains its cause.
+
+Workers use ROS domain 74, `/homebrain_sim/individual` or `/homebrain_sim/shared`,
+the simulation-only factory and a Python audit guard for robot/camera device opens
+and non-viewer socket connections. This is a Python transport boundary, not a
+claim of a kernel sandbox or an interlock on pre-existing onboard services.
+Shared interactive recording, a mobile ROSMASTER with its mounted arm, open-ended
+playground and simulated ROS sensor publication remain pending qualification.
+Synthetic writer/unit checks do not establish deployed browser or physical motion
+acceptance; the integration acceptance matrix holds that separate evidence.
