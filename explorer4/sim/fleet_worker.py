@@ -1,118 +1,173 @@
-"""Bounded interactive shared physics. Demonstrations are scripted, not trained."""
+"""Existing shared MuJoCo worker, one operator and a selectable frozen scene."""
 import argparse
 import base64
 import json
 import signal
 import threading
 import time
-from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import cv2
 from mujoco.studio import viewer_protocol
 from . import studio_viewer as launch_web
 from .fleet import FleetWorld
 from .ownership import OperatorLease
+from .room import scene_catalog
 from .studio import TaskCamera
 from explorer4.fleet_allocation import FleetAllocator
 
 
-def run(api_port,viewer_port):
-    world=FleetWorld();lease=OperatorLease();guard=threading.RLock();alive=threading.Event();alive.set()
-    signal.signal(signal.SIGTERM,lambda *_:alive.clear())
-    state={'paused':True,'error':None,'owner':None,'rgb':None,'selected':'so101','snapshot_available':False,
-           'frames':0,'mode':'manual','last_target':0.}
-    saved=None;manual=None
-    handle=launch_web.launch(viewer_protocol.ViewerConfig(title='Explorer · общий стенд',gfx='web',http_port=viewer_port,open_browser=False),plugins=[TaskCamera()])
-    handle.set_model(world.model,data=world.data)
-    def pause(reason="operator_stop"):
-        nonlocal manual
-        state.update(paused=True,mode='manual',stop_reason=reason);manual=None;world.stop();lease.release(force=True)
-    def status():return {**state,'owner':lease.owner,'world':world.info()}
+class FleetWorker:
+    def __init__(self, viewer_port):
+        self.world=FleetWorld();self.lease=OperatorLease();self.guard=threading.RLock()
+        self.alive=threading.Event();self.alive.set()
+        self.state={'paused':True,'error':None,'rgb':None,'selected':'so101','snapshot_available':False,
+                    'frames':0,'mode':'manual','last_target':0.}
+        self.saved=None;self.manual=None;self.scene='workshop';self.last_render=0.
+        self.handle=launch_web.launch(viewer_protocol.ViewerConfig(title='Explorer · shared laboratory',
+            gfx='web',http_port=viewer_port,open_browser=False),plugins=[TaskCamera()])
+        self.handle.set_model(self.world.model,data=self.world.data)
+
+    def pause(self,reason='operator_stop'):
+        self.state.update(paused=True,mode='manual',stop_reason=reason)
+        self.manual=None;self.world.stop();self.lease.release(force=True)
+
+    def status(self):
+        return {**self.state,'owner':self.lease.owner,'world':self.world.info(),
+                'scene':self.scene,'scenes':scene_catalog()}
+
+    def command(self,payload):
+        name=payload['command'];token=payload.get('operator')
+        handlers={'claim':self.claim,'heartbeat':self.heartbeat,'pause':self.stop,'release':self.release,
+                  'select':self.select,'target':self.target,'demonstrate':self.demonstrate,
+                  'scene':self.change_scene,'reset':self.reset,'snapshot':self.snapshot,
+                  'restore':self.restore,'allocation_check':self.allocation_check}
+        if name not in handlers:raise ValueError('Unknown fleet command')
+        if name not in {'claim','pause','release'}:self.lease.require(token)
+        handlers[name](payload)
+        return {'ok':True}
+
+    def claim(self,payload):self.lease.claim(payload.get('operator'))
+    def heartbeat(self,payload):pass
+    def stop(self,payload):self.pause()
+
+    def release(self,payload):
+        if self.lease.owner==payload.get('operator'):self.pause()
+
+    def select(self,payload):
+        name=payload['agent']
+        if name not in self.world.views:raise ValueError('Unknown robot')
+        self.pause();self.lease.claim(payload.get('operator'))
+        self.world.assign_operator(name);self.state['selected']=name
+
+    def target(self,payload):
+        name=self.state['selected']
+        if self.state['mode']=='scripted_expert':raise ValueError('Stop the scripted demonstration first')
+        if self.world.views[name].done:raise ValueError('Task finished; reset the selected robot')
+        self.world.views[name].env.prepare_action(payload['target'])
+        self.world.assign_operator(name);self.manual={name:payload['target']}
+        self.state.update(paused=False,last_target=time.monotonic())
+
+    def demonstrate(self,payload):
+        self.world.reset(int(payload.get('seed',0)));self.world.demonstrate();self.manual=None
+        self.state.update(paused=False,mode='scripted_expert',error=None,frames=0)
+        self.handle.set_model(self.world.model,data=self.world.data)
+
+    def change_scene(self,payload):
+        name=payload.get('scene');entry=scene_catalog().get(name)
+        if not entry or entry.get('available') is not True:
+            raise ValueError(entry.get('reason','Unknown scene') if entry else 'Unknown scene')
+        self.pause();self.lease.claim(payload.get('operator'))
+        replacement=FleetWorld(int(payload.get('seed',0)),name)
+        self.world.close();self.world=replacement;self.saved=None;self.scene=name
+        self.state.update(error=None,snapshot_available=False,frames=0,rgb=None)
+        self.handle.set_model(self.world.model,data=self.world.data)
+
+    def reset(self,payload):
+        self.pause();self.lease.claim(payload.get('operator'))
+        self.world.reset(int(payload.get('seed',0)),payload.get('agent'))
+        self.state.update(error=None);self.handle.set_model(self.world.model,data=self.world.data)
+
+    def snapshot(self,payload):
+        self.world.lease_state={'owner':self.lease.owner,'selected':self.state['selected'],'mode':self.state['mode']}
+        self.saved=self.world.snapshot();self.state['snapshot_available']=True
+
+    def restore(self,payload):
+        if self.saved is None:raise ValueError('Save a snapshot first')
+        self.pause();self.world.restore(self.saved);self.world.stop()
+        self.state['selected']=self.saved['lease_state']['selected']
+
+    def allocation_check(self,payload):
+        if not self.state['paused']:raise ValueError('Pause first')
+        allocator=FleetAllocator(3,payload.get('method','fleet_thrifty'),seed=1000,min_steps=2)
+        selected=allocator.allocate([.8,.9,.1],[.8,.7,.1])
+        self.world.scheduler_state=allocator.snapshot()
+        self.world.assign_operator(list(self.world.views)[selected] if selected is not None else None)
+        self.state['allocation']={'assignment':self.world.operator,'simultaneous_requests':['so101','rosmaster'],
+            'source':'declared numerical fixture, not calibrated risk','concurrent_operators':int(allocator.assignments.sum())}
+
+    def advance(self):
+        if not self.state['paused']:
+            try:
+                info=self.world.step(self.manual);self.state['frames']+=1
+                if all(value['done'] for value in info['robots'].values()):self.pause()
+            except Exception as error:
+                self.pause();self.state['error']=str(error)
+
+    def tick(self,started):
+        with self.guard:
+            if self.lease.expire():self.pause('operator_heartbeat_expired')
+            if not self.state['paused'] and self.state['mode']=='manual' and started-self.state['last_target']>.75:
+                self.pause('target_expired')
+            self.advance()
+            if started-self.last_render>.2 or self.state['rgb'] is None:
+                ok,jpg=cv2.imencode('.jpg',cv2.cvtColor(self.world.render(self.state['selected']),cv2.COLOR_RGB2BGR),[cv2.IMWRITE_JPEG_QUALITY,70])
+                if ok:self.state['rgb']=base64.b64encode(jpg).decode()
+                self.last_render=started
+            self.handle.sync(self.world.model,self.world.data)
+
+    def close(self):
+        with self.guard:
+            self.pause();self.handle.close();self.world.close()
+
+
+def handler(worker):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args):pass
+
         def respond(self,code,value):
-            body=json.dumps(value).encode();self.send_response(code);self.send_header('Content-Type','application/json')
-            self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
+            body=json.dumps(value).encode();self.send_response(code)
+            self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(body)))
+            self.end_headers();self.wfile.write(body)
+
         def do_GET(self):
-            with guard:self.respond(200,status())
+            with worker.guard:self.respond(200,worker.status())
+
         def do_POST(self):
-            nonlocal saved,manual,world
             try:
                 size=int(self.headers.get('Content-Length','0'))
                 if not 0<size<10000:raise ValueError('Invalid request size')
-                payload=json.loads(self.rfile.read(size));cmd=payload['command'];token=payload.get('operator')
-                with guard:
-                    if cmd not in {'claim','pause','release'}:lease.require(token)
-                    if cmd=='claim':lease.claim(token)
-                    elif cmd=='heartbeat':pass
-                    elif cmd=='pause':pause()
-                    elif cmd=='release':
-                        if lease.owner==token:pause()
-                    elif cmd=='select':
-                        pause();lease.claim(token);world.assign_operator(payload['agent']);state['selected']=payload['agent']
-                    elif cmd=='target':
-                        name=state['selected']
-                        if state['mode']=='scripted_expert':raise ValueError('Сначала остановите показ')
-                        if world.views[name].done:raise ValueError('Задача завершена; сбросьте выбранного робота')
-                        world.views[name].env.prepare_action(payload['target'])
-                        world.assign_operator(name);manual={name:payload['target']}
-                        state.update(paused=False,last_target=time.monotonic())
-                    elif cmd=='demonstrate':
-                        world.reset(int(payload.get('seed',0)));world.demonstrate();manual=None
-                        state.update(paused=False,mode='scripted_expert',error=None,frames=0)
-                        handle.set_model(world.model,data=world.data)
-                    elif cmd=='scene':
-                        from .room import PRESETS
-                        if payload.get('scene') not in PRESETS:raise ValueError('Unknown scene')
-                        pause();lease.claim(token)
-                        replacement=FleetWorld(int(payload.get('seed',0)),payload['scene'])
-                        world.close();world=replacement;saved=None
-                        state.update(error=None,snapshot_available=False,frames=0)
-                        handle.set_model(world.model,data=world.data)
-                    elif cmd=='reset':
-                        pause();lease.claim(token);world.reset(int(payload.get('seed',0)),payload.get('agent'))
-                        state.update(error=None);handle.set_model(world.model,data=world.data)
-                    elif cmd=='snapshot':
-                        world.lease_state={'owner':lease.owner,'selected':state['selected'],'mode':state['mode']}
-                        saved=world.snapshot();state['snapshot_available']=True
-                    elif cmd=='restore':
-                        if saved is None:raise ValueError('Сначала сохраните состояние')
-                        pause();world.restore(saved)
-                        # Offline branch state is exact; interactive restore must
-                        # never resume old commands or reanimate a departed owner.
-                        world.stop();state['selected']=saved['lease_state']['selected']
-                    elif cmd=='allocation_check':
-                        if not state['paused']:raise ValueError('Сначала STOP')
-                        allocator=FleetAllocator(3,payload.get('method','fleet_thrifty'),seed=1000,min_steps=2)
-                        selected=allocator.allocate([.8,.9,.1],[.8,.7,.1])
-                        world.scheduler_state=allocator.snapshot()
-                        world.assign_operator(list(world.views)[selected] if selected is not None else None)
-                        state['allocation']={'assignment':world.operator,'simultaneous_requests':['so101','rosmaster'],
-                            'source':'declared numerical fixture, not calibrated risk','concurrent_operators':int(allocator.assignments.sum())}
-                    else:raise ValueError('Unknown fleet command')
-                    self.respond(200,{'ok':True})
-            except (ValueError,KeyError,RuntimeError,OSError) as exc:self.respond(400,{'error':str(exc)})
-    server=ThreadingHTTPServer(('127.0.0.1',api_port),Handler)
-    threading.Thread(target=server.serve_forever,daemon=True).start();last_render=0.
+                payload=json.loads(self.rfile.read(size))
+                with worker.guard:result=worker.command(payload)
+                self.respond(200,result)
+            except (ValueError,KeyError,RuntimeError,OSError) as error:
+                self.respond(400,{'error':str(error)})
+    return Handler
+
+
+def run(api_port,viewer_port):
+    worker=FleetWorker(viewer_port)
+    signal.signal(signal.SIGTERM,lambda *_:worker.alive.clear())
+    server=ThreadingHTTPServer(('127.0.0.1',api_port),handler(worker))
+    threading.Thread(target=server.serve_forever,daemon=True).start()
     try:
-        while alive.is_set() and handle.is_running():
-            started=time.monotonic()
-            with guard:
-                if lease.expire():pause('operator_heartbeat_expired')
-                if not state['paused'] and state['mode']=='manual' and started-state['last_target']>.75:pause('target_expired')
-                if not state['paused']:
-                    try:
-                        info=world.step(manual);state['frames']+=1
-                        if all(v['done'] for v in info['robots'].values()):pause()
-                    except Exception as exc:pause();state['error']=str(exc)
-                if started-last_render>.2:
-                    ok,jpg=cv2.imencode('.jpg',cv2.cvtColor(world.render(state['selected']),cv2.COLOR_RGB2BGR),[cv2.IMWRITE_JPEG_QUALITY,70])
-                    if ok:state['rgb']=base64.b64encode(jpg).decode()
-                    last_render=started
-                handle.sync(world.model,world.data)
+        while worker.alive.is_set() and worker.handle.is_running():
+            started=time.monotonic();worker.tick(started)
             time.sleep(max(.001,.05-(time.monotonic()-started)))
-    finally:pause();server.shutdown();handle.close();world.close()
+    finally:
+        worker.pause();server.shutdown();worker.close()
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('--api-port',type=int,default=8038);p.add_argument('--viewer-port',type=int,default=8039)
-    args=p.parse_args();run(args.api_port,args.viewer_port)
+    parser=argparse.ArgumentParser();parser.add_argument('--api-port',type=int,default=8038)
+    parser.add_argument('--viewer-port',type=int,default=8039)
+    arguments=parser.parse_args();run(arguments.api_port,arguments.viewer_port)
