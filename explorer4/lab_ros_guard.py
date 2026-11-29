@@ -15,3 +15,14 @@ def generation(operator, owner, action, value):
         if action in ('record_start', 'mirror_on', 'preset') and (operator.owner != owner or not operator.lease):
             raise PermissionError('Explicitly enable this native controller before the requested action')
     return expected
+
+
+def release_control(operator, owner, expected):
+    with operator.operation:
+        with operator.lock:
+            if type(expected) is not int or operator.generation!=expected:
+                raise PermissionError('Owned release cancelled by STOP')
+            if operator.owner!=owner or not operator.lease:
+                raise PermissionError('Only this native owner may release its controller')
+        operator.stop('Homebrain owned recording-profile handover')
+    return {'released':True,'expected_next_generation':expected+1}

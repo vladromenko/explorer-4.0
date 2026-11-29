@@ -14,7 +14,7 @@ from .paths import DATA
 from . import grasp_trial, local_work
 
 # Actions that open the robot (serial/camera/motors). STOP and status reads are never gated.
-HARDWARE_ACTIONS={'acquire','enable','prepare','mirror_on','mirror_toggle','leader','record_start','trial_start','preset','pair_capture','rgb'}
+HARDWARE_ACTIONS={'acquire','enable','prepare','mirror_on','mirror_toggle','leader','record_start','trial_start','preset','pair_capture','rgb','release_control'}
 
 recorder=RosmasterSession(operator)
 _plans={'at':0,'items':[]}
@@ -240,7 +240,10 @@ async def websocket(socket:WebSocket):
                 raise PermissionError('Идёт одиночная проба. Сначала нажмите STOP')
             if action in HARDWARE_ACTIONS and not local_work.hardware_allowed('rosmaster'):
                 local_work.require_hardware_mode('rosmaster')
-            if action=='stop':
+            if action=='release_control':
+                from .lab_ros_guard import release_control
+                await asyncio.to_thread(release_control,operator,owner,request_generation)
+            elif action=='stop':
                 reason='Браузер: '+str(value.get('reason','кнопка STOP'))[:100]
                 await asyncio.to_thread(operator.stop,reason);state['notice']='Остановлено · '+reason
             elif action=='acquire':
