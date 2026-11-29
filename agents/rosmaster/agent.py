@@ -9,6 +9,10 @@ import time
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request, Body
 from fastapi.responses import Response
+if __package__:
+    from .charging_policy import status as charging_status
+else:
+    from charging_policy import status as charging_status
 
 ROOT = Path(os.environ.get('EXPLORER4_ROOT', os.environ.get('EXPLORER3_ROOT', '/home/vlad/explorer3')))
 lock = threading.RLock()
@@ -16,7 +20,7 @@ runtime = None
 observer = None
 observer_error = None
 SOFTWARE={name:hashlib.sha256(Path(__file__).with_name(name).read_bytes()).hexdigest()
-          for name in ('agent.py','runtime.py','leased_core.py','control_adapter.py')}
+          for name in ('agent.py','runtime.py','leased_core.py','control_adapter.py','charging_policy.py')}
 
 
 @asynccontextmanager
@@ -54,6 +58,11 @@ async def authenticate(request: Request, call_next):
     if request.client.host not in {'127.0.0.1', cfg['homebrain']} or not hmac.compare_digest(
             request.headers.get('X-Explorer-Token', ''), cfg['token']):
         return JSONResponse({'detail': 'Unauthorized'}, status_code=403)
+    policy=charging_status(ROOT)
+    if request.method not in ('GET','HEAD') and request.url.path!='/stop' and not policy['motion_allowed']:
+        current=runtime
+        if current is not None:current.stop(policy['reason'])
+        return JSONResponse({'detail':policy['reason'],'motion_policy':policy},status_code=409)
     return await call_next(request)
 
 
@@ -83,7 +92,7 @@ def health():
             'observation_error': observer_error, 'dependency_error':dependency_error,
             'status': state,
             'prepared': (ROOT/'native-manifest.json').exists(),
-            'reason': 'Explicit start from Homebrain required'}
+            'reason': 'Explicit start from Homebrain required','motion_policy':charging_status(ROOT)}
 
 
 @app.get('/scans.npz')

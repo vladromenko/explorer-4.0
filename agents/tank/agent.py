@@ -27,12 +27,12 @@ if __package__:
     from .native_client import NativeDriver
     from .limits import load as load_limits, Ramp, guard as sensor_guard, sector_distance, tilt_degrees, depth_obstacle
     from .motor_link import LinkState,UdevMonitor,controller_present
-    from .motion_permission import require_motion_permission, limited_command, bench_authorized
+    from .motion_permission import require_motion_permission, limited_command, bench_authorized, charging_status
 else:
     from native_client import NativeDriver
     from limits import load as load_limits, Ramp, guard as sensor_guard, sector_distance, tilt_degrees, depth_obstacle
     from motor_link import LinkState,UdevMonitor,controller_present
-    from motion_permission import require_motion_permission, limited_command, bench_authorized
+    from motion_permission import require_motion_permission, limited_command, bench_authorized, charging_status
 
 ROOT=Path(__file__).resolve().parent
 CONFIG=json.loads((ROOT/'config.json').read_text()) if (ROOT/'config.json').exists() else {}
@@ -42,7 +42,7 @@ CONFIG=json.loads((ROOT/'config.json').read_text()) if (ROOT/'config.json').exis
 class Hardware:
     def __init__(self):
         self.software={name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest()
-            for name in ('agent.py','native_driver.py','native_client.py','limits.py','motor_link.py','motion_permission.py','sensors.py') if (ROOT/name).is_file()}
+            for name in ('agent.py','native_driver.py','native_client.py','serial_guard.py','limits.py','motor_link.py','motion_permission.py','sensors.py') if (ROOT/name).is_file()}
         self.limits=load_limits(ROOT)
         self.ramp=Ramp(self.limits)
         self.scan_front=None;self.scan_rear=None;self.scan_time=None
@@ -53,12 +53,9 @@ class Hardware:
         self.lock=threading.RLock()
         self.lifecycle=threading.RLock()
         self.cancel_start=threading.Event()
-        self.board=None
-        self.camera=None
-        self.lidar=None
+        self.board=None;self.camera=None;self.lidar=None
         self.environment=False
-        self.node=None
-        self.ros_thread=None
+        self.node=None;self.ros_thread=None
         self.ros_stop=threading.Event()
         self.armed=False
         self.lease=None
@@ -78,10 +75,7 @@ class Hardware:
         self.image_info=None
         self.frame_sequence=0
         self.camera_timing={}
-        self.battery=None
-        self.battery_time=None
-        self.imu=None
-        self.imu_time=None
+        self.battery=None;self.battery_time=None;self.imu=None;self.imu_time=None
         self.done=threading.Event()
         self.watchdog=threading.Thread(target=self.watch,daemon=True)
         self.watchdog.start()
@@ -90,7 +84,7 @@ class Hardware:
         with self.lock:
             guard_lease = (hashlib.sha256(self.lease.encode()).hexdigest()
                            if self.armed and self.board is not None and self.lease else None)
-            return {'robot':'tank','software':self.software,'armed':self.armed,'hardware_open':self.board is not None,
+            return {'robot':'tank','software':self.software,'motion_policy':charging_status(ROOT),'armed':self.armed,'hardware_open':self.board is not None,
                     'autonomous_command_guard':{'version':1,'lease_sha256':guard_lease},
                     'sensor_errors':getattr(self,'sensor_errors',{}),'lidar':{'running':lidar_alive(),'error':LIDAR_STATE['error'],'restarts':LIDAR_STATE['restarts']},
                     'motion_paused':self.motion_paused,'depth_guard':{'front_m':self.depth_front,'floor':self.depth_floor,'age_s':None if self.depth_time is None else round((time.monotonic_ns()-self.depth_time)/1e9,2)},'mode':self.mode,'task_profile':self.task_profile,
@@ -128,6 +122,9 @@ class Hardware:
     def _auto_recover(self):
         end=time.monotonic()+120
         while self.recovery_needed and time.monotonic()<end:
+            if not charging_status(ROOT)['motion_allowed']:
+                self.recovery_needed=False
+                return
             if controller_present() and self.recover_link():return
             time.sleep(.2)
 
@@ -310,6 +307,7 @@ class Hardware:
             log.close()
 
     def start(self,mode='manual',environment=False,profile=None):
+        require_motion_permission(ROOT)
         if mode not in {'manual','policy','replay'}:raise ValueError('Unknown control mode')
         if profile not in {None,'tank_dock','tank_dock_rgbd_lidar'}:raise ValueError('Unknown Tank task')
         if not self.lifecycle.acquire(blocking=False):
@@ -535,6 +533,12 @@ app=FastAPI(lifespan=lifespan)
 async def guard(request:Request,call_next):
     if request.client.host not in CONFIG.get('allowed_clients',[]) or not hmac.compare_digest(request.headers.get('X-Explorer-Token',''),CONFIG.get('token','missing')):
         return Response(status_code=403)
+    policy=charging_status(ROOT)
+    if request.method not in ('GET','HEAD') and request.url.path!='/stop' and not policy['motion_allowed']:
+        from fastapi.responses import JSONResponse
+        try:hardware.stop(policy['reason'])
+        except RuntimeError as exc:return JSONResponse({'detail':str(exc),'motion_policy':policy},status_code=503)
+        return JSONResponse({'detail':policy['reason'],'motion_policy':policy},status_code=409)
     return await call_next(request)
 
 class Command(BaseModel):

@@ -3,6 +3,9 @@ import time
 
 
 def generation(operator, owner, action, value):
+    if action!='release_control':
+        from .local_work import require_motion_mode
+        require_motion_mode('rosmaster')
     if 'homebrain_request' not in value:
         return operator.generation
     expected = value.get('expected_generation')

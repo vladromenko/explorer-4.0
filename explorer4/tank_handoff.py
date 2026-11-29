@@ -5,6 +5,9 @@ import subprocess
 
 def invoke(action):
     if action not in {'status','enter','restore'}:raise ValueError('Invalid handoff action')
+    if action!='status':
+        from .local_work import require_motion_mode
+        require_motion_mode('tank')
     remote=['sudo','-n']
     if action!='status':
         # The restoration must survive a transient SSH loss when stock Wi-Fi restarts.

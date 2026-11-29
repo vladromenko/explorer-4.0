@@ -12,12 +12,14 @@ from .paths import DATA, ROOT
 
 def config():return json.loads((DATA/'configs/tank-agent.json').read_text())
 
-def client():
-    from .local_work import require_hardware_mode
+def client(on_inhibit=None):
+    from .local_work import require_hardware_mode,request_guard
     require_hardware_mode('tank')
     cfg=config()
-    return httpx.Client(base_url=f"http://{cfg['host']}:{cfg['port']}",headers={'X-Explorer-Token':cfg['token']},
-                        trust_env=False,timeout=.25)
+    connection=httpx.Client(base_url=f"http://{cfg['host']}:{cfg['port']}",headers={'X-Explorer-Token':cfg['token']},trust_env=False,timeout=.25)
+    connection.on_charging_inhibit=on_inhibit or (lambda:None)
+    connection.event_hooks['request'].append(request_guard('tank',lambda:connection.on_charging_inhibit()))
+    return connection
 
 
 def require_response(response, operation):
@@ -54,7 +56,7 @@ def autonomy_hold(observation, requested, now_ns):
 
 def guard_sources():
     directory = ROOT / 'agents/tank'
-    names = ('agent.py', 'limits.py', 'motion_permission.py', 'native_client.py', 'native_driver.py')
+    names = ('agent.py', 'limits.py', 'motion_permission.py', 'native_client.py', 'native_driver.py','serial_guard.py')
     return {name:hashlib.sha256((directory/name).read_bytes()).hexdigest() for name in names}
 
 
@@ -68,6 +70,7 @@ class TankSource:
         self.control=control
         self.mode=mode
         self.http=client()
+        self.http.on_charging_inhibit=lambda:self.control.stop('Charging: native controller released; no automatic resume')
         self.lease=None
         self.guard_context=None
         self.guard_verified=False

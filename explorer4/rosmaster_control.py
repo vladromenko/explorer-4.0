@@ -15,9 +15,15 @@ ZERO={'drive':[0,0,0],'arm':[0,0,0],'pitch':0,'roll':0,'grip':0,'slow':False}
 
 
 def _connection(timeout=2):
+    from .local_work import request_guard
     cfg=json.loads((DATA/'configs/rosmaster-agent.json').read_text())
     return httpx.Client(base_url=f"http://{cfg['host']}:{cfg['port']}",
-                        headers={'X-Explorer-Token':cfg['token']},timeout=timeout,trust_env=False)
+                        headers={'X-Explorer-Token':cfg['token']},timeout=timeout,trust_env=False,
+                        event_hooks={'request':[request_guard('rosmaster',stop_for_charging)]})
+
+
+def stop_for_charging():
+    if operator.lease:operator.stop('Charging: native controller released; no automatic resume')
 
 
 def connection(timeout=2):
@@ -27,13 +33,16 @@ def connection(timeout=2):
 
 
 def enabled():
-    from .local_work import hardware_allowed
-    if not hardware_allowed('rosmaster'):return False
+    from .local_work import motion_allowed
+    if not motion_allowed('rosmaster'):return False
     path=DATA/'configs/rosmaster-agent.json'
     return path.exists()
 
 
 def request(path,value=None,timeout=2):
+    if value is not None and path!='/stop':
+        from .local_work import require_motion_mode
+        require_motion_mode('rosmaster')
     if path in {'/acquire','/session','/command'} and not enabled():raise PermissionError('Ручное управление ROSMASTER ещё не разрешено')
     # Revoking permission must not prevent a final emergency STOP.
     factory=_connection if path=='/stop' else connection

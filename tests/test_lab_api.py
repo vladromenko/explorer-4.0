@@ -8,6 +8,11 @@ from fastapi import WebSocketDisconnect
 from explorer4.lab_api import Bridge, Start, public_sample
 
 
+@pytest.fixture(autouse=True)
+def isolated_released_motion(monkeypatch):
+    monkeypatch.setattr('explorer4.local_work.require_motion_mode',lambda robot:None)
+
+
 class Control:
     def __init__(self):
         self.owner = None

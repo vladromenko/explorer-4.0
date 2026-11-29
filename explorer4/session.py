@@ -34,6 +34,8 @@ class Session:
     autonomous=False      # the swarm drives (owner 'swarm'): Tank's own obstacle stop applies
 
     def start(self, owner: str, name: str, scene: str, record=True, collection_id=None, category="demonstration"):
+        from .local_work import require_motion_mode
+        require_motion_mode(profile(name)['robot'])
         self.autonomous=owner=='swarm'
         if record:
             from .data_safety import require_space
@@ -71,6 +73,8 @@ class Session:
     def start_trial(self,owner,trial_id,scene,study_id=None,*,expected_generation=None):
         from . import trials
         plan=trials.load(trial_id)
+        from .local_work import require_motion_mode
+        require_motion_mode(profile(plan['profile'])['robot'])
         trials.require_physical(plan)
         if profile(plan['profile'])['robot']!=self.control.robot:
             raise ValueError('Выберите робота плана испытания')

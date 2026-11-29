@@ -20,7 +20,7 @@ from scripts.install_tank_bundle import LEGACY
 PERMISSION_FILES = (*LEGACY, 'neutral-diagnostic.json')
 ARCHIVED_V1_INVENTORY_SHA256 = '3c11381ff20074b938c9cc23c7f6438b9a87dccf9a729ebd37e230581081536a'
 
-HEALTH_FILES = ('agent.py', 'native_driver.py', 'native_client.py', 'limits.py', 'motor_link.py',
+HEALTH_FILES = ('agent.py', 'native_driver.py', 'native_client.py','serial_guard.py', 'limits.py', 'motor_link.py',
                 'motion_permission.py', 'sensors.py')
 PREVIOUS_LIMITS_SHA = 'ad3d19532565799f6c9ea718a0d78284bb653770af7fb744f3c5daff0c1597af'
 PREVIOUS_PERMISSION_SHA = 'b7c34ba88d19c487fd3e388754af76c26be2a0eadec15289673c0fb042a2b22c'

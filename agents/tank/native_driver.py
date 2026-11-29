@@ -26,6 +26,7 @@ class CaptureSerial:
     packets=[]
     out_waiting=0
     is_open=False
+    verification_no_hardware=True
     def __init__(self,*args,**kwargs):pass
     def setPort(self,device):self.device=device
     def open(self):self.is_open=True
@@ -232,8 +233,13 @@ def make_app(driver,close_on_shutdown=False):
     def health():return driver.status()
     @app.post('/command')
     def command(value:Command):
-        try:return driver.command(value.v,value.w)
-        except (ValueError,PermissionError,RuntimeError) as exc:raise HTTPException(409,str(exc)) from exc
+        try:
+            if not driver.status().get('verification_no_hardware'):require_motion_permission(ROOT)
+            return driver.command(value.v,value.w)
+        except PermissionError as exc:
+            driver.stop()
+            raise HTTPException(409,str(exc)) from exc
+        except (ValueError,RuntimeError) as exc:raise HTTPException(409,str(exc)) from exc
         except OSError as exc:raise HTTPException(503,'Motor serial link failed: '+str(exc)) from exc
     @app.post('/stop')
     def stop():

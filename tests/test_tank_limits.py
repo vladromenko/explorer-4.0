@@ -80,6 +80,8 @@ def test_lost_motor_link_writes_neutral_as_soon_as_the_board_is_back(monkeypatch
     import agents.tank.agent as tank
     from agents.tank.motor_link import LinkState
     writes = []
+    monkeypatch.setattr(tank,'ROOT',tmp_path)
+    (tmp_path/'config.json').write_text('{"motion_state":"released"}')
 
     class Driver:
         def start(self): pass
@@ -99,10 +101,8 @@ def test_lost_motor_link_writes_neutral_as_soon_as_the_board_is_back(monkeypatch
     time.sleep(.5)
     assert writes == []                              # board absent: nothing to write yet
     present['v'] = True
-    for _ in range(50):
-        if writes:
-            break
-        time.sleep(.1)
+    deadline=time.monotonic()+5
+    while not writes and time.monotonic()<deadline:time.sleep(.1)
     assert writes == ['neutral'] * 3 and hw.recovery_needed is False and hw.armed is False
 
 

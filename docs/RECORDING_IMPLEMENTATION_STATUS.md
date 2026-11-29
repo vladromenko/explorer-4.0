@@ -1,5 +1,72 @@
 # Preparation for Recording — Implementing R0–R9
 
+## Charging interlock — source verification, deployment remains separate
+
+Physical Tank and ROSMASTER motion is fail-closed unless their existing
+`configs/fleet.json` entry explicitly contains `motion_state: "released"`.
+`charging`, missing or invalid values inhibit motion. The existing `enabled`
+field still controls read admission; toggling it does not release charging.
+`GET /api/lab/motion-policy` reports the `homebrain.motion-policy.v1` contract.
+Normal control/record/acquire/handoff/preset/leader and policy commands are
+rejected while charging. Independent native STOP and read-only observations
+remain available. Simulation worker/viewer APIs do not use this physical gate.
+
+The native agent policy uses the same field in ROSMASTER
+`/home/vlad/explorer3/config/agent.json` and in the current Tank container's
+`/home/ubuntu/explorer3/config.json`. Both agents reread it at each authenticated
+write. Native startup is gated before driver/serial construction. Cached
+Explorer HTTP clients recheck policy before writes and release their existing
+owner on inhibition. ROSMASTER's leased core clears obsolete targets and permits
+only native STOP packets while charging. Tank's final serial wrapper rejects
+non-neutral packets, including servo/configuration writes. Its automatic USB
+recovery does not defer a driver restart until a later reconnection/release.
+The original native STOP bodies, controller limits and calibration are unchanged.
+
+Stationary recording reuses `fleet_capture` and its observation-only, domain-73
+MCAP subscriber. It never constructs `TankSource`, acquires a native runtime or
+starts an actuator session. `POST /api/lab/observation/capture` accepts
+`seconds: 15|30|60` and `actor: unknown|human_operator|codex_agent` (default
+`unknown`). The manifest keeps `recording_actor`, `capture_class: TECHNICAL`,
+`domain: REAL`, `capture_intent: stationary_charging` when both mobile policies
+are charging, unknown outcome, `training_eligible: false` and
+`motion_commands_sent: 0`. An ordinary mobile LeRobot demonstration is not used
+as a stationary recording: it acquires actuators, and ROSMASTER's old
+`check=True` route still requires `/sample.jpg` from an acquired native runtime.
+
+Deployment must first preserve the installed uncommitted source/configuration
+and confirm that all physical controllers/writers are idle. The integration
+owner can install the common/Explorer guard and merge `motion_state: charging`
+into the existing policy, then stage onboard source and private configuration
+without restarting services. Source on disk is not proof that a resident agent
+has loaded it: retain separate staged hashes and the resident `/health`
+`software` readback. Never overwrite credentials, calibration or unrelated local
+changes. The ROSMASTER payload adds `charging_policy.py`; Tank retains its
+existing policy/driver modules and includes `serial_guard.py` in its receipt.
+
+Do not restart the onboard HTTP agents merely to load this guard while charging.
+Tank's lifespan/ExecStopPost closes marked driver/camera/lidar processes and its
+startup starts a lidar keeper. ROSMASTER recreates its observer and its
+ExecStopPost handoff can restore saved bridge/control/camera services. A safe
+reload therefore requires a separately reviewed owner/sensor lifecycle; do not
+restart the serial bridge or construct a driver to obtain observations.
+
+The resident original CubeBot `robotio` bridge remains a distinct boundary:
+`RosBridge` directly subscribes to `/cmd_vel`, `/arm6_joints` and `/arm_joint`
+through plain `BridgeCore`, outside the new agent policy. Explorer's ROS hub
+publishes observation/status/TF topics only. The task must never start original
+CubeBot controller/publisher services. The integration guard is not a universal
+raw-DDS interlock, and staging code does not alter that resident bridge. Any
+future bridge reload/physical release requires its own explicit review; no such
+restart or physical qualification is claimed here.
+
+Verification: 113 focused policy/transport/STOP/recording-contract regressions
+passed with physical serial and outbound connections fenced. The separate three
+synthetic ROSMASTER writer subprocess cases stopped at the unchanged 8 GiB
+storage-reserve preflight on their temporary filesystem, before writer creation;
+they are not counted as passing recorder tests. No resource or motion limit was
+relaxed. These are software checks, not a stationary hardware recording or a
+physical motion qualification.
+
 Guidance: [RECORDING_READINESS_PROMPT.md](handoffs/RECORDING_READINESS_PROMPT.md).
 Research expansion and training are postponed until the dateset is collected.
 Old systems:8020 and:8090 are not changed. The agent does not send traffic.

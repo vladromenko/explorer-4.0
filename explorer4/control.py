@@ -28,7 +28,7 @@ class Control:
         self.goal=None          # explorer4.goto.GoTo while «подъехать к …» is active
 
     def authorized(self):
-        return local_work.hardware_allowed(self.robot)
+        return local_work.motion_allowed(self.robot)
 
     def select(self, robot: str):
         if robot not in {'so101','tank','rosmaster'}:
@@ -45,7 +45,7 @@ class Control:
             if self.maintenance:
                 raise RuntimeError('Идёт передача управления')
             if not self.authorized():
-                local_work.require_hardware_mode(self.robot)
+                local_work.require_motion_mode(self.robot)
                 raise PermissionError('Запуск робота сейчас недоступен')
             if self.owner is not None:
                 raise RuntimeError('Ручное управление уже занято')
@@ -104,6 +104,7 @@ class Control:
 
     def base_key(self,owner,key,pressed,source=None):
         with self.lock:
+            if self.robot=='tank' and pressed:local_work.require_motion_mode('tank')
             if key not in {'up','down','left','right','up_left','up_right','down_left','down_right'}:
                 raise ValueError('Unknown driving key')
             source=source or key
@@ -115,6 +116,8 @@ class Control:
 
     def base_action(self):
         with self.lock:
+            if self.robot=='tank' and not local_work.motion_allowed('tank'):
+                self.clear_base_inputs();return [0.,0.]
             if self.robot!='tank' or self.expired():return [0.,0.]
             keys={part for key in self.base_keys for part in key.split('_')}
             forward=int('up' in keys)-int('down' in keys)

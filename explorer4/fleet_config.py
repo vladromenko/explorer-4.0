@@ -57,6 +57,24 @@ def require_robot(robot,root=None):
     if not allowed:raise PermissionError(reason)
 
 
+def motion_policy(robot,root=None):
+    allowed,reason=robot_allowed(robot,root)
+    state='not_applicable'
+    if robot in ('tank','rosmaster'):
+        try:state=load(root)['robots'][robot].get('motion_state','charging')
+        except ValueError:state='charging'
+        if state not in ('charging','released'):state='charging'
+        if state=='charging':reason='Charging: physical motion inhibited; explicit release requires charging cables removed.'
+        allowed=allowed and state=='released'
+    return {'state':state,'motion_allowed':allowed,'reason':reason,'source':'configs/fleet.json',
+            'stationary_capture_allowed':True,'requires_explicit_enable':True}
+
+
+def require_motion(robot,root=None):
+    policy=motion_policy(robot,root)
+    if not policy['motion_allowed']:raise PermissionError(policy['reason'])
+
+
 @contextmanager
 def locked(root=None):
     folder=path(root).parent
@@ -82,7 +100,7 @@ def atomic_write(destination,value):
         if os.path.exists(name):os.unlink(name)
 
 
-def update_robot(robot,*,enabled=None,owner=None,root=None):
+def update_robot(robot,*,enabled=None,owner=None,motion_state=None,root=None):
     if robot not in ROBOTS:raise ValueError('Неизвестный робот')
     with locked(root):
         value=copy.deepcopy(load(root))
@@ -92,6 +110,10 @@ def update_robot(robot,*,enabled=None,owner=None,root=None):
         if owner is not None:
             if robot!='so101':raise ValueError('Передача владельца предусмотрена только для SO-101')
             value['robots'][robot]['owner']=owner
+        if motion_state is not None:
+            if robot not in ('tank','rosmaster') or motion_state not in ('charging','released'):
+                raise ValueError('Expected charging or explicitly released mobile robot policy')
+            value['robots'][robot]['motion_state']=motion_state
         value.update(updated_by='user',updated_at=time.time())
         atomic_write(path(root),validate(value))
         return value

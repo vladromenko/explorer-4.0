@@ -5,6 +5,10 @@ import signal
 import subprocess
 import time
 import httpx
+if __package__:
+    from .motion_permission import require_motion_permission
+else:
+    from motion_permission import require_motion_permission
 
 ROOT=Path(__file__).resolve().parent
 
@@ -15,6 +19,7 @@ class NativeDriver:
                                base_url='http://native',timeout=.25,trust_env=False)
 
     def start(self):
+        require_motion_permission(ROOT)
         (ROOT/'native.sock').unlink(missing_ok=True)
         with (ROOT/'native-driver.log').open('ab') as log:
             self.process=subprocess.Popen(['/bin/bash',str(ROOT/'start-native.sh')],stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
@@ -31,6 +36,10 @@ class NativeDriver:
         result=self.http.get('/health');result.raise_for_status();return result.json()
 
     def command(self,v,w):
+        try:require_motion_permission(ROOT)
+        except PermissionError:
+            self.stop()
+            raise
         result=self.http.post('/command',json={'v':v,'w':w},timeout=.35)
         if result.status_code==409:raise PermissionError(result.json().get('detail','Native driver stopped'))
         if result.status_code==503:raise RuntimeError(result.json().get('detail','Motor controller link failed'))

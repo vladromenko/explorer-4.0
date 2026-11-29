@@ -48,6 +48,8 @@ class Bridge:
             raise PermissionError('A focused live browser control connection is required')
 
     async def start(self, body):
+        from .local_work import require_motion_mode
+        require_motion_mode('tank')
         self.require(body.owner)
         generation = body.expected_generation
         if generation != self.control.generation:
@@ -124,11 +126,11 @@ def install(app, control, session):
     from .lab_local import LocalBoundary
     app.add_middleware(LocalBoundary)
     bridge = Bridge(control, session)
+    install_motion_policy(app)
 
     @app.get('/api/lab/status')
     def status():
         return bridge.status()
-
     @app.post('/api/lab/record/start')
     async def start(body: Start):
         try:
@@ -152,7 +154,19 @@ def install(app, control, session):
     @app.websocket('/api/lab/control')
     async def control_socket(websocket: WebSocket):
         await bridge.control_socket(websocket)
+    install_additions(app)
+    return bridge
 
+
+def install_motion_policy(app):
+    @app.get('/api/lab/motion-policy')
+    def policy():
+        from .fleet_config import motion_policy
+        return {'contract_version':'homebrain.motion-policy.v1',
+                'robots':{robot:motion_policy(robot) for robot in ('tank','rosmaster')}}
+
+
+def install_additions(app):
     from .lab_observation import install as install_observation
     install_observation(app)
     from .lab_collection import install as install_collection
@@ -161,7 +175,6 @@ def install(app, control, session):
     install_capture(app)
     install_readback(app)
     install_simulation(app)
-    return bridge
 
 
 def install_readback(app):

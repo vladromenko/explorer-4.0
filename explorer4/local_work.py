@@ -23,3 +23,20 @@ def hardware_allowed(robot=None):return fleet_config.robot_allowed(robot,DATA)[0
 
 
 def require_hardware_mode(robot=None):fleet_config.require_robot(robot,DATA)
+
+
+def motion_allowed(robot):return fleet_config.motion_policy(robot,DATA)['motion_allowed']
+
+
+def require_motion_mode(robot):fleet_config.require_motion(robot,DATA)
+
+
+def request_guard(robot,on_inhibit=None):
+    def guard(request):
+        if request.method not in ('GET','HEAD') and request.url.path!='/stop':
+            try:require_motion_mode(robot)
+            except PermissionError as exc:
+                import httpx
+                if on_inhibit is not None:on_inhibit()
+                raise httpx.ConnectError(str(exc),request=request) from exc
+    return guard

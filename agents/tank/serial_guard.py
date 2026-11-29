@@ -5,6 +5,11 @@ import queue
 import struct
 import threading
 import time
+from pathlib import Path
+if __package__:
+    from .motion_permission import require_motion_permission
+else:
+    from motion_permission import require_motion_permission
 
 
 
@@ -41,10 +46,12 @@ class WriteJournal:
 
 
 class CheckedSerial:
-    def __init__(self,port,journal):
+    def __init__(self,port,journal,*,motion_check=None):
         self.port=port
         self.port.write_timeout=.1
         self.journal=journal
+        self.motion_check=motion_check or (lambda:None if getattr(port,'verification_no_hardware',False) is True
+                                         else require_motion_permission(Path(__file__).resolve().parent))
 
     def __getattr__(self,name):return getattr(self.port,name)
 
@@ -58,6 +65,7 @@ class CheckedSerial:
             if [v[0] for v in values]!=[0,1,2,3] or not all(math.isfinite(v[1]) and abs(v[1])<=1.2 for v in values):
                 raise ValueError('Invalid motor IDs or rotation targets')
             neutral=all(v[1]==0. for v in values)
+        if not neutral:self.motion_check()
         start=time.monotonic_ns()
         recorded=self.journal.emit({'event':'serial_write_attempt','packet_hex':packet.hex(),'motor_acknowledged':False})
         if recorded is False and not neutral:raise RuntimeError('Serial journal unavailable; only neutral is allowed')

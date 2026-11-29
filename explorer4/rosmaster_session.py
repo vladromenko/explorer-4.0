@@ -23,6 +23,20 @@ BASE_FEEDBACK_MAX_AGE_S = .5
 ARM_FEEDBACK_MAX_AGE_S = .6
 
 
+def require_recording_start(name,scene,category,collection,active):
+    from .local_work import require_motion_mode
+    from .data_safety import require_space
+    require_motion_mode('rosmaster')
+    require_space()
+    if collection:
+        from .collection import context
+        context(name,collection,scene)
+    if name not in PROFILES:raise ValueError('Выберите профиль записи ROSMASTER')
+    if active:raise RuntimeError('Запись уже идёт')
+    if not scene.strip():raise ValueError('Нужно обозначение расстановки')
+    if category not in {'demonstration','correction'}:raise ValueError('Неизвестный тип записи')
+
+
 def control_profile(name):
     if name not in PROFILES:raise ValueError('Неизвестная задача ROSMASTER')
     return profile(name).get('control_profile',name)
@@ -90,7 +104,7 @@ def agent_code_hashes():
     import hashlib
     from .paths import ROOT
     return {name: hashlib.sha256((ROOT/'agents/rosmaster'/name).read_bytes()).hexdigest()
-            for name in ('agent.py', 'runtime.py', 'leased_core.py', 'control_adapter.py')}
+            for name in ('agent.py', 'runtime.py', 'leased_core.py', 'control_adapter.py','charging_policy.py')}
 
 
 def native_sample(http):
@@ -159,19 +173,7 @@ class RosmasterSession:
     def start(self, owner, name, scene, category='demonstration', collection=None, check=False, plan=None, study=None, conditioned_lease=None):
         """check=True records without an armed control session (pipeline check, nothing is sent).
         plan: replay/policy trial; study: diagnostic pilot (one random correction assignment per trial)."""
-        from .data_safety import require_space
-        require_space()
-        if collection:
-            from .collection import context
-            context(name,collection,scene)
-        if name not in PROFILES:
-            raise ValueError('Выберите профиль записи ROSMASTER')
-        if self.active():
-            raise RuntimeError('Запись уже идёт')
-        if not scene.strip():
-            raise ValueError('Нужно обозначение расстановки')
-        if category not in {'demonstration', 'correction'}:
-            raise ValueError('Неизвестный тип записи')
+        require_recording_start(name,scene,category,collection,self.active())
         if study is not None:
             if plan is None or plan['kind'] != 'policy' or study['profile'] != name:
                 raise ValueError('Пилот проводится только с испытанием политики этой задачи')

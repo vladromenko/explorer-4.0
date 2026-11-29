@@ -47,9 +47,10 @@ def command(identifier,seconds):
         '--seconds',str(seconds)]
 
 
-def start(seconds=30):
+def start(seconds=30,actor='unknown'):
     global _active
     from .fleet_live import read_hub_status
+    if actor not in ('unknown','human_operator','codex_agent'):raise ValueError('Unknown technical recording actor')
     if type(seconds) is not int or seconds not in (15,30,60):raise ValueError('Выберите 15, 30 или 60 секунд')
     hub=read_hub_status()
     if not hub.get('running'):raise ValueError('Общая шина пока не отвечает')
@@ -62,10 +63,18 @@ def start(seconds=30):
         manifest={'id':identifier,'created_at':time.time(),'requested_seconds':seconds,'phase':'recording',
             'kind':'diagnostic_rosbag','training_eligible':False,'motion_commands_sent':0,
             'common_map_calibrated':False,'initial_hub_status':hub}
+        policy=charging_provenance()
+        manifest.update(capture_class='TECHNICAL',domain='REAL',outcome='unknown',motion_policy=policy,recording_actor=actor,
+            capture_intent='stationary_charging' if all(row['state']=='charging' for row in policy.values()) else 'diagnostic_observation')
         (path/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2))
         _active=identifier
         threading.Thread(target=_run,args=(identifier,seconds),daemon=True).start()
-    return {'id':identifier,'phase':'recording'}
+    return {'id':identifier,'phase':'recording','actor':actor,'capture_class':'TECHNICAL'}
+
+
+def charging_provenance():
+    from .fleet_config import motion_policy
+    return {robot:motion_policy(robot) for robot in ('tank','rosmaster')}
 
 
 def _run(identifier,seconds):

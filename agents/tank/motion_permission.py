@@ -1,8 +1,6 @@
-"""Velocity limits for Tank commands. No permit files: the operator drives from Explorer.
-
-Kept names (BENCH_V/BENCH_W, bench_authorized, require_motion_permission) are imported by
-older modules; they no longer gate motion.
-"""
+"""Native limits and persistent charging inhibit; legacy bench markers never grant motion."""
+import json
+from pathlib import Path
 if __package__:
     from .limits import load, clip
 else:
@@ -21,7 +19,19 @@ def neutral_diagnostic_authorized(root):
 
 
 def require_motion_permission(root):
-    return None
+    policy=charging_status(root)
+    if not policy['motion_allowed']:raise PermissionError(policy['reason'])
+
+
+def charging_status(root):
+    try:
+        config=json.loads((Path(root)/'config.json').read_text())
+        value=config.get('motion_state') if isinstance(config,dict) else None
+    except (OSError,ValueError,TypeError):value=None
+    released=value=='released'
+    return {'state':'released' if released else 'charging','motion_allowed':released,
+            'reason':'Explicit start required' if released else 'Charging: physical motion inhibited; explicit release requires charging cables removed.',
+            'requires_explicit_enable':True}
 
 
 def limited_command(root, v, w, mode='manual', *, autonomous_goal=False, limits=None):

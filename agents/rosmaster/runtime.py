@@ -16,6 +16,7 @@ from cubebot.scan_matching import scan_to_base, build_scan
 from rosmaster.link import Link,RGB
 from leased_core import LeasedCore
 from control_adapter import NativeControls, ManualCartesianModel
+from charging_policy import require_motion
 
 
 
@@ -137,12 +138,13 @@ class Runtime:
         self.logs=(self.logs+[str(message)])[-20:]
 
     def start(self):
+        require_motion(self.root)
         calibration=json.loads((self.root/'config/controller-calibration.json').read_text())['joints']
         self.link=Link(self.port)
         try:
             self.link.port.write_timeout=.1
             fcntl.ioctl(self.link.port.fileno(),termios.TIOCEXCL)
-            self.core=LeasedCore(self.link,calibration,self.receive,log=self.log)
+            self.core=LeasedCore(self.link,calibration,self.receive,log=self.log,motion_check=lambda:require_motion(self.root))
             self.link.callbacks.append(self.core.on_frame)
             self.io=NativeIO(self,self.cfg,self.model)
             self.controls=NativeControls(self.io,self.cfg,self.model,

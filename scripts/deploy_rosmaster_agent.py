@@ -25,7 +25,7 @@ from explorer4 import catalog  # noqa: E402
 from explorer4.paths import DATA  # noqa: E402
 
 FILES = ['agent.py', 'runtime.py', 'leased_core.py', 'control_adapter.py', 'cartesian_mirror.py',
-         'observer.py', 'handoff.py', 'so101_leader_kinematics.json']
+         'observer.py', 'handoff.py', 'charging_policy.py', 'so101_leader_kinematics.json']
 REMOTE = '/home/vlad/explorer3'
 SERVICE = 'explorer3-rosmaster-agent.service'
 

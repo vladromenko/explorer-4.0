@@ -9,12 +9,17 @@ from agents.tank.agent import Hardware
 from agents.tank.serial_guard import CheckedSerial
 
 class TankGateTests(unittest.TestCase):
+    def setUp(self):
+        allowed=patch('explorer4.control.local_work.motion_allowed',return_value=True)
+        require=patch('explorer4.control.local_work.require_motion_mode')
+        allowed.start();require.start();self.addCleanup(allowed.stop);self.addCleanup(require.stop)
+
     def test_control_uses_the_single_fleet_admission(self):
         from explorer4.control import Control
         control=Control();control.robot='tank'
-        with patch('explorer4.control.local_work.hardware_allowed',return_value=False):
+        with patch('explorer4.control.local_work.motion_allowed',return_value=False):
             self.assertFalse(control.authorized())
-        with patch('explorer4.control.local_work.hardware_allowed',return_value=True):
+        with patch('explorer4.control.local_work.motion_allowed',return_value=True):
             self.assertTrue(control.authorized())
 
 
@@ -28,7 +33,7 @@ class TankGateTests(unittest.TestCase):
             out_waiting=0
             def write(self,packet):return len(packet)-1
         journal=Journal()
-        port=CheckedSerial(Port(),journal)
+        port=CheckedSerial(Port(),journal,motion_check=lambda:None)
         with self.assertRaises(IOError):port.write(bytes.fromhex('aa5503020501'))
         self.assertEqual(journal.records[-1]['event'],'serial_write_error')
 
@@ -77,7 +82,7 @@ class TankGateTests(unittest.TestCase):
             out_waiting=0
             sent=[]
             def write(self,packet):self.sent.append(packet);return len(packet)
-        raw=Port();port=CheckedSerial(raw,Journal())
+        raw=Port();port=CheckedSerial(raw,Journal(),motion_check=lambda:None)
         neutral=bytes.fromhex('aa5503160104000000000001000000000200000000030000000007')
         forward=bytes.fromhex('aa550316010400af4cd9be01af4cd9be02af4cd93e03af4cd93e98')
         self.assertEqual(port.write(neutral),27)

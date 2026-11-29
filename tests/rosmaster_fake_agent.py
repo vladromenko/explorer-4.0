@@ -1,8 +1,23 @@
 """Run a ROSMASTER recording against an in-process fake agent; prints the episode validation (synthetic)."""
-import json, sys, time, threading
+import json, os, sys, time, threading
+from pathlib import Path
 import cv2, httpx, numpy as np
 from explorer4 import rosmaster_session as rs, catalog
 from explorer4.paths import DATA, prepare
+
+
+def reject_physical_effects(event,arguments):
+    if event=='socket.connect' or (event=='open' and str(arguments[0]).startswith(('/dev/tty','/dev/serial'))):
+        raise PermissionError('Synthetic ROSMASTER writer fixture cannot connect to physical devices/network')
+
+
+sys.addaudithook(reject_physical_effects)
+if 'EXPLORER4_DATA' not in os.environ or DATA!=Path(os.environ['EXPLORER4_DATA']).resolve():
+    raise RuntimeError('Synthetic writer requires explicit isolated EXPLORER4_DATA')
+from explorer4 import fleet_config,permission_migration
+if fleet_config.path(DATA).exists():raise RuntimeError('Synthetic writer refuses an existing fleet policy')
+permission_migration.migrate(DATA)
+fleet_config.update_robot('rosmaster',motion_state='released',root=DATA)
 
 NAME = sys.argv[1]
 PILOT = len(sys.argv) > 2 and sys.argv[2] == 'pilot'

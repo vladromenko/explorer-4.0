@@ -22,6 +22,7 @@ class Board:
 
 @pytest.fixture
 def hw(tmp_path, monkeypatch):
+    (tmp_path/'config.json').write_text('{"motion_state":"released"}')
     monkeypatch.setattr(agent, 'ROOT', tmp_path)
     h = agent.Hardware()
     yield h
@@ -34,6 +35,7 @@ def arm(h, board):
 
 def test_no_permit_files_gate_motion(tmp_path):
     (tmp_path / 'incident-block.json').write_text('{}')          # legacy files are ignored
+    (tmp_path/'config.json').write_text('{"motion_state":"released"}')
     assert motion_permission.require_motion_permission(tmp_path) is None
     assert motion_permission.limited_command(tmp_path, .2, .5) == (.2, .5)
 

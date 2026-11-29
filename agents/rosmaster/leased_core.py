@@ -1,6 +1,8 @@
 """Lease/STOP wrapper around the copied native BridgeCore; calibration is unchanged."""
 import math
 import struct
+from pathlib import Path
+from charging_policy import require_motion
 from rosmaster.core import BridgeCore, servo_to_q
 from rosmaster import link as L
 
@@ -13,6 +15,7 @@ class LeasedCore(BridgeCore):
     # input older than 0.4 s is treated as zero, and base commands carry a 240 ms controller lease.
     OPERATOR_TIMEOUT_S = 1.0
     def __init__(self, *args, **kwargs):
+        self.motion_check=kwargs.pop('motion_check',lambda:require_motion(Path(__file__).resolve().parent))
         super().__init__(*args, **kwargs)
         self.permitted = False
         self.operator_until = 0.
@@ -38,6 +41,9 @@ class LeasedCore(BridgeCore):
         super().tick()
 
     def _send(self, kind, data=b'', **kwargs):
+        stop_packet=kind in (L.HOLD,L.ARM_CANCEL) or (kind==L.BASE and not any(struct.unpack_from('<fff',data)))
+        if not stop_packet:
+            self.check_motion()
         result=super()._send(kind,data,**kwargs)
         if kind in (L.ARM,L.ARM_ENABLE) or (kind==L.BASE and any(struct.unpack_from('<fff',data))):
             self.motion_commands_sent+=1
@@ -49,6 +55,7 @@ class LeasedCore(BridgeCore):
                 and not self.state.get('fault') and not self.state.get('arm_cancel_pending'))
 
     def enable(self):
+        self.check_motion()
         if not self.ready():raise RuntimeError('Controller is not ready or cancellation is pending')
         self.cmd = (0.,0.,0.)
         self.arm_target = None
@@ -56,6 +63,12 @@ class LeasedCore(BridgeCore):
         self.permitted = True
         self.operator_until = self.clock()+self.OPERATOR_TIMEOUT_S
         self.stop_reason = None
+
+    def check_motion(self):
+        try:self.motion_check()
+        except PermissionError as exc:
+            self.disarm(str(exc))
+            raise
 
     def heartbeat(self):
         # Only a live session can expire; an already stopped one keeps its first reason.
