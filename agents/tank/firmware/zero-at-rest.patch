@@ -1,0 +1,18 @@
+--- a/Hiwonder/Peripherals/encoder_motor.c
++++ b/Hiwonder/Peripherals/encoder_motor.c
+@@ -39,6 +39,15 @@
+ */
+ void encoder_motor_control(EncoderMotorObjectTypeDef *self, float period)
+ {
++    /* Preserve active braking until the measured motor is at rest. */
++    if (self->pid_controller.set_point == 0.0f && self->rps == 0.0f) {
++        self->current_pulse = 0;
++        self->pid_controller.previous_0_err = 0.0f;
++        self->pid_controller.previous_1_err = 0.0f;
++        self->pid_controller.output = 0.0f;
++        self->set_pulse(self, 0);
++        return;
++    }
+     float pulse = 0;
+     pid_controller_update(&self->pid_controller, self->rps, period);   /* 更新 PID控制器 */
+         pulse = self->current_pulse + self->pid_controller.output; /* 计算新的 PWM 值 */

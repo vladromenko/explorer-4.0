@@ -1,0 +1,34 @@
+{
+  "manufacturer": "Hiwonder",
+  "product": "RRC Lite Controller",
+  "tutorial": "https://www.hiwonder.com.cn/store/learn/149.html",
+  "resource_folder": "https://drive.google.com/drive/folders/1z6TAcHH-v3K-ZPH04aTxfE3NwCIeg-rl",
+  "archive_filename": "RosRobotControllerLite_ros_250814.zip",
+  "archive_url": "https://drive.usercontent.google.com/download?id=1tn1Ky8V19J1CNdVSWxpwD8UCL2RontXH&export=download&confirm=t",
+  "archive_bytes": 64865968,
+  "archive_sha256": "1d8e525c139dea1bab4015a3ee3acdbf209c0af4b247e6ea635a3b46221e9837",
+  "sources": {
+    "encoder_motor.c": {
+      "member": "RosRobotControllerLite_ros_250811/Hiwonder/Peripherals/encoder_motor.c",
+      "sha256": "6b826659b2e351a3a7da3de6040ffb288b146bd14cdd551788fa482aba1aada1"
+    },
+    "encoder_motor.h": {
+      "member": "RosRobotControllerLite_ros_250811/Hiwonder/Peripherals/encoder_motor.h",
+      "sha256": "5de0cc117d2539a185af1e824570d0e7cb7bbdfc5d1eaad7dd38388caad965b5"
+    },
+    "pid.c": {
+      "member": "RosRobotControllerLite_ros_250811/Hiwonder/Misc/pid.c",
+      "sha256": "13d79f1630c2a2dec85fadec9fcc24adce3e14eaeb95813eba71d6d93ba76dd8"
+    },
+    "pid.h": {
+      "member": "RosRobotControllerLite_ros_250811/Hiwonder/Misc/pid.h",
+      "sha256": "f2f4b2b39061865f2cd804852168d9ad4a5496f792ff6708655a7b8624aca763"
+    },
+    "motors_param.h": {
+      "member": "RosRobotControllerLite_ros_250811/Hiwonder/Portings/motors_param.h",
+      "sha256": "abb2816568932994bae35f2652ef7444b7afbcbf0d01418f6ec9828a28070fce"
+    }
+  },
+  "patched_normalized_encoder_sha256": "eda0beb30caa6502a648191cc0869c9c2dfe471ac75880c8012ad729fde56938",
+  "scope": "Offline source correction only; live firmware identity and physical outcome are not established"
+}
