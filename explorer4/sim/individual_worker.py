@@ -19,6 +19,7 @@ from .interaction import BOUNDED,PLAYGROUND,selected as interaction_mode
 from .capture_storage import prepare as prepare_storage
 from .diagnostics import base_pose
 from .studio import TaskCamera
+from .control_schema import schema as control_schema
 from explorer4.paths import ROOT,offline_environment
 from explorer4.profiles import profile as profile_contract
 
@@ -46,7 +47,7 @@ class IndividualWorker:
         return {**self.state,'owner':self.lease.owner,'observation':self.env.observation()['state'].tolist(),'isolation':isolation_policy(),
                 'task':self.env.info(),'world_id':self.world_id,'timeline_id':self.timeline_id,
                 'simulator_diagnostics':base_pose(self.env),
-                'control_schema':{key:cfg.get(key) for key in ('channels','units','state_channels','state_units')},
+                'control_schema':control_schema(cfg),'scripted_expert_available':self.env.profile in EXPERTS,
                 'snapshot_monotonic_ns':time.monotonic_ns(),'input_epoch':self.input.value,
                 'recording_frames':self.capture.count if self.capture is not None else self.state['recording_frames']}
 
@@ -151,6 +152,7 @@ class IndividualWorker:
 
     def demonstrate(self,payload):
         if self.capture is not None or self.state['finalizing']:raise ValueError('Finish recording first')
+        if self.env.profile not in EXPERTS:raise ValueError('No scripted expert is qualified for this simulation profile; use manual control')
         self.state['interaction_mode']=BOUNDED
         self.reset(payload);self.teacher=EXPERTS[self.env.profile](self.env)
         self.state.update(paused=False,controller='scripted_expert',last_input=time.monotonic())

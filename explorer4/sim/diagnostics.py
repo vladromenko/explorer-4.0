@@ -4,7 +4,7 @@ from .mobile import MobileDock
 
 def base_pose(env):
     source=getattr(env,'env',env)
-    if not isinstance(source,MobileDock):return None
+    if not isinstance(source,MobileDock) and getattr(source,'mobile_arm_version',None)!=1:return None
     return {'source':'native_MjData_planar_joint_positions_and_velocities','frame':'agent_task_frame',
             'axes':['x','y','yaw'],'pose':source.data.qpos[:3].tolist(),
             'pose_units':['m','m','rad'],'velocity':source.data.qvel[:3].tolist(),

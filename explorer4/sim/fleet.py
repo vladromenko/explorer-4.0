@@ -16,6 +16,7 @@ from .mobile import model_xml,MobileDock
 from .models import so101_model,rosmaster_arm_model
 from .scene import laboratory
 from .layout import placement
+from .mobile_arm_model import PROFILE as MOBILE_ARM_PROFILE,model as mobile_arm_model,shared_floor
 
 PROFILES={'so101':'so101_pick_place_sim','rosmaster':'rosmaster_pick_place_sim','tank':'tank_dock_sim'}
 # Freeze one placement per worker: table, attached models and local task frames
@@ -38,23 +39,44 @@ def world_root():
     return root
 
 
-def build(scene='workshop', *, peer_dock=False):
+def build(scene='workshop', *, peer_dock=False,layout='historical'):
     from .room import furnish
     from . import private_room
+    profiles(layout)
     root=world_root();frozen=None;support=PLACEMENT;zones=ZONES
     if scene in private_room.SCENES:
         frozen=private_room.freeze(scene);private_room.prepare_root(root,frozen)
         room=frozen['manifest'];support=room['physical_placement'];zones=frozen['placement']['zones']
     else:
         room=furnish(root,scene,layout=PLACEMENT)
+    if layout=='mobile_arm_v1':frozen=shared_floor(root,frozen)
     parent=mujoco.MjSpec.from_string(ET.tostring(root,encoding='unicode'))
     if frozen is not None:private_room.attach(parent,frozen)
     builders={'so101':so101_model,'rosmaster':rosmaster_arm_model,'tank':lambda:(model_xml('tank')[0],None)}
+    if layout=='mobile_arm_v1':builders['rosmaster']=mobile_arm_model
     for name,builder in builders.items():
         spec=robot_spec(name,builder,root.find('visual'),peer_dock,frozen is not None)
         parent.attach(spec,prefix=name+'/',frame=parent.worldbody.add_frame(pos=zones[name]))
     model=parent.compile();manifest=fleet_manifest(parent,room,support,zones)
-    return model,manifest
+    return model,layout_manifest(manifest,layout)
+
+
+def profiles(layout):
+    if layout not in {'historical','mobile_arm_v1'}:raise ValueError('Unknown versioned shared robot layout')
+    return {**PROFILES,'rosmaster':MOBILE_ARM_PROFILE} if layout=='mobile_arm_v1' else PROFILES
+
+
+def layout_manifest(value,layout):
+    if layout=='historical':return value
+    return {**value,'profile':'fleet_lab_mobile_arm_v1','world_layout':layout,'rosmaster_profile':MOBILE_ARM_PROFILE,
+        'limitations':[x for x in value['limitations'] if x!='no whole-body ROSMASTER control']+
+            ['ROSMASTER planar force-driven base and mounted arm; fixed CAD wheels; dynamics uncalibrated',
+             'Planar robots do not use floor traction contacts; object/furniture/robot collisions remain active']}
+
+
+def physics_hold(env):
+    if getattr(env,'mobile_arm_version',None)==1:return env.prepare_action(env.neutral_action())
+    return np.zeros(env.action_space.shape) if isinstance(env,MobileDock) else env.data.qpos[:6].copy()
 
 
 def robot_spec(name,builder,visual,peer_dock,shared_assets=False):
@@ -149,9 +171,10 @@ class FleetWorld:
     fps=20
     profile='fleet_lab_sim'
 
-    def __init__(self,seed=0,scene='workshop',*,peer_dock=False):
-        self.model,self.manifest=build(scene,peer_dock=peer_dock);self.data=mujoco.MjData(self.model)
-        self.views={name:TaskView(name,make(profile),self.model,self.data,self.manifest['zones'][name]) for name,profile in PROFILES.items()}
+    def __init__(self,seed=0,scene='workshop',*,peer_dock=False,layout='historical'):
+        self.model,self.manifest=build(scene,peer_dock=peer_dock,layout=layout);self.data=mujoco.MjData(self.model)
+        self.layout=layout;self.profile=self.manifest['profile']
+        self.views={name:TaskView(name,make(profile),self.model,self.data,self.manifest['zones'][name]) for name,profile in profiles(layout).items()}
         self.manifest['tasks']={name:v.env.manifest for name,v in self.views.items()}
         self.renderer=None;self.agent_renderers={};self.operator=None;self.operator_switches=0
         self.controllers={};self.last_actions={};self.lease_state={};self.scheduler_state={}
@@ -174,13 +197,16 @@ class FleetWorld:
         self.operator=name  # a single slot; never an array of concurrent owners
 
     def demonstrate(self):
+        if not self.can_demonstrate():raise ValueError('No complete scripted expert is qualified for this world layout')
         self.controllers={name:EXPERTS[v.env.profile](v.env) for name,v in self.views.items() if not v.done}
+
+    def can_demonstrate(self):return all(view.env.profile in EXPERTS for view in self.views.values() if not view.done)
 
     def stop(self):
         self.controllers.clear();self.operator=None
         for view in self.views.values():
             env=view.env
-            hold=np.zeros(env.action_space.shape) if isinstance(env,MobileDock) else env.data.qpos[:6].copy()
+            hold=physics_hold(env)
             env.filtered=hold.copy();env.pending=hold.copy();view.target=None
         self.last_actions.clear()
 
@@ -210,7 +236,7 @@ class FleetWorld:
                     v.done=bool(v.result[2] or v.result[3]) and not ignore_task_boundaries
                     if v.done:
                         self.controllers.pop(v.name,None)
-                        hold=np.zeros(e.action_space.shape) if isinstance(e,MobileDock) else e.data.qpos[:6].copy()
+                        hold=physics_hold(e)
                         e.pending=hold.copy();e.filtered=hold.copy()
             if not np.isfinite(self.data.qpos).all():raise RuntimeError('Non-finite fleet physics')
         for v in self.views.values():v.read(forward=True)
@@ -235,7 +261,7 @@ class FleetWorld:
 
     def hold_agent(self,name):
         view=self.views[name];env=view.env
-        target=np.zeros(env.action_space.shape) if isinstance(env,MobileDock) else env.data.qpos[:6].copy()
+        target=physics_hold(env)
         env.pending=target.copy();env.filtered=target.copy()
         if view.target is not None:view.target=target.copy()
 

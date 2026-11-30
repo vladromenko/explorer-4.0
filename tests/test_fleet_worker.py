@@ -8,8 +8,8 @@ from explorer4.sim.ownership import OperatorLease
 
 
 class World:
-    def __init__(self,seed=0,scene='workshop'):
-        self.scene=scene;self.model=object();self.data=SimpleNamespace(time=0.);self.operator=None
+    def __init__(self,seed=0,scene='workshop',*,layout='historical'):
+        self.layout=layout;self.scene=scene;self.model=object();self.data=SimpleNamespace(time=0.);self.operator=None
         self.views={name:SimpleNamespace(done=False,env=SimpleNamespace(prepare_action=Mock(),neutral_action=lambda:[0]*6))
                     for name in ('so101','rosmaster','tank')}
         self.stop=Mock(side_effect=lambda:setattr(self,'operator',None));self.close=Mock()
@@ -119,10 +119,10 @@ def test_heavy_scene_preparation_keeps_heartbeat_service_responsive(worker,monke
                 worker.clock[0]=stamp
                 with worker.guard:command(worker,'heartbeat')
         except Exception as error:errors.append(str(error))
-    def build(seed,scene):
+    def build(seed,scene,*,layout='historical'):
         thread=threading.Thread(target=heartbeat);thread.start();thread.join(timeout=.5)
         assert not thread.is_alive(),'Model preparation held the HTTP/heartbeat guard'
-        return World(seed,scene)
+        return World(seed,scene,layout=layout)
     monkeypatch.setattr(module,'FleetWorld',build)
     command(worker,'scene',scene='my-room-baseline');worker.load_scene()
     assert not errors and worker.lease.owner=='first-operator' and worker.lease.timeout==2.

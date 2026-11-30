@@ -14,6 +14,7 @@ from .fleet import FleetWorld
 from .ownership import OperatorLease,view_preparation,require_claim
 from .room import scene_catalog
 from .studio import TaskCamera
+from .control_schema import schema as control_schema
 from .interaction import BOUNDED,PLAYGROUND,selected as interaction_mode
 from .input_epoch import InputEpoch
 from .isolation import policy as isolation_policy
@@ -24,8 +25,9 @@ from explorer4.fleet_allocation import FleetAllocator
 
 
 class FleetWorker:
-    def __init__(self, viewer_port):
-        self.world=FleetWorld();self.lease=OperatorLease();self.guard=threading.RLock()
+    def __init__(self, viewer_port,*,world_layout='historical'):
+        self.world_layout=world_layout;self.world=FleetWorld(layout=world_layout)
+        self.lease=OperatorLease();self.guard=threading.RLock()
         self.alive=threading.Event();self.alive.set()
         self.state={'paused':True,'error':None,'rgb':None,'selected':'so101','snapshot_available':False,
                     'frames':0,'mode':'manual','controller':'manual','last_target':0.,'requested_scene':None,
@@ -60,7 +62,7 @@ class FleetWorker:
                 'observation':env.observation()['state'].tolist(),'limits':[env.action_space.low.tolist(),env.action_space.high.tolist()],
                 'target':(self.manual or {}).get(self.state['selected'],self.hold_targets[self.state['selected']]),
                 'applied_command':env.applied_command(),
-                'control_schema':{key:cfg.get(key) for key in ('channels','units','state_channels','state_units')},
+                'control_schema':control_schema(cfg),'scripted_expert_available':self.world.can_demonstrate(),
                 'save_retry_available':self.pending_save is not None and getattr(self.pending_save,'closed',False) and not self.state['finalizing'],
                 'recording_frames':self.capture.frames if self.capture is not None else self.state['recording_frames']}
 
@@ -134,6 +136,7 @@ class FleetWorker:
 
     def demonstrate(self,payload):
         if self.capture is not None or self.state['finalizing']:raise ValueError('Finish recording first')
+        if not self.world.can_demonstrate():raise ValueError('No complete scripted expert is qualified for this world layout; use manual control')
         self.world.reset(int(payload.get('seed',0)));self.world.demonstrate();self.manual=None
         self.timeline_id=uuid.uuid4().hex;self.input.reset()
         self.state.update(paused=False,mode='scripted_expert',controller='scripted_expert',error=None,frames=0,interaction_mode=BOUNDED)
@@ -155,7 +158,7 @@ class FleetWorker:
                 self.pause('scene_owner_lost');return
         replacement=None
         try:
-            replacement=FleetWorld(request['seed'],request['scene'])
+            replacement=FleetWorld(request['seed'],request['scene'],layout=self.world_layout)
             preview=self.warm_cameras(replacement,selected)
             if not self.replace_scene(request,replacement,preview):replacement.close()
         except Exception as error:
@@ -310,10 +313,10 @@ def handler(worker):
     return Handler
 
 
-def run(api_port,viewer_port):
+def run(api_port,viewer_port,world_layout='mobile_arm_v1'):
     from .isolation import install
     install(api_port,viewer_port,'explorer4.sim.fleet_worker')
-    worker=FleetWorker(viewer_port)
+    worker=FleetWorker(viewer_port,world_layout=world_layout)
     signal.signal(signal.SIGTERM,lambda *_:worker.alive.clear())
     server=ThreadingHTTPServer(('127.0.0.1',api_port),handler(worker))
     threading.Thread(target=server.serve_forever,daemon=True).start()
@@ -328,4 +331,5 @@ def run(api_port,viewer_port):
 if __name__=='__main__':
     parser=argparse.ArgumentParser();parser.add_argument('--api-port',type=int,default=8038)
     parser.add_argument('--viewer-port',type=int,default=8039)
-    arguments=parser.parse_args();run(arguments.api_port,arguments.viewer_port)
+    parser.add_argument('--world-layout',choices=('historical','mobile_arm_v1'),default='mobile_arm_v1')
+    arguments=parser.parse_args();run(arguments.api_port,arguments.viewer_port,arguments.world_layout)

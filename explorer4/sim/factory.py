@@ -3,10 +3,12 @@ from .environment import SO101PickPlace
 from .rosmaster_arm import RosmasterPickPlace
 from .expert import ScriptedSO101,ScriptedRosmaster
 from .mobile import MobileDock,DockExpert
+from .mobile_arm import RosmasterMobileArm
 from functools import partial
 from .aligned import SO101Handover, RosmasterFloorPick, RecordedStartFloorPick, ScriptedHandover, ScriptedFloorPick
 
 ENVIRONMENTS={'so101_pick_place_sim':SO101PickPlace,'rosmaster_pick_place_sim':RosmasterPickPlace,
+              'rosmaster_mobile_arm_v1_sim':RosmasterMobileArm,
               'rosmaster_dock_sim':partial(MobileDock,'rosmaster'),'tank_dock_sim':partial(MobileDock,'tank'),
               'so101_handover_sim':SO101Handover,'rosmaster_floor_pick_sim':RosmasterFloorPick,
               'rosmaster_floor_pick_recorded_start_sim':RecordedStartFloorPick,

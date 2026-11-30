@@ -12,6 +12,7 @@ from pathlib import Path
 import cv2
 from explorer4.paths import DATA
 from .diagnostics import base_pose
+from .control_schema import response_kind,controller
 
 
 class SimCapture:
@@ -31,7 +32,7 @@ class SimCapture:
         self.rows=(self.root/'samples.jsonl').open('w')
         self.meta={'profile':env.profile,'camera':env.camera,'domain':'sim','seed':int(seed),'model':env.manifest,
                    'episode_parameters':env.episode_parameters,'task':getattr(env,'task_text',None),
-                   'controller':{'name':'native_position_lag' if 'pick_place' in env.profile else 'planar_force_velocity_controller','lag_s':env.lag_s,'delay_frames':1},
+                   'controller':controller(env),
                    'lineage':self.ident,'command_source':source,'session':self.ident,
                    'scene':f"{env.profile}-seed-{seed}-{env.manifest['xml_sha256']}",
                    'calibration':'uncalibrated','privileged_state_in_policy_observation':False,
@@ -56,7 +57,7 @@ class SimCapture:
                 'observation_timestamp_ns':timestamp,'action_send_start_ns':timestamp,
                 'action_send_end_ns':timestamp,'action_available_ns':timestamp,'action_acknowledged':False,
                 'action_time_kind':'simulation_control_submission',
-                'measured_response_kind':('previous_command_estimate_no_wheel_feedback' if source_profile=='tank_dock_sim' else 'simulated_base_velocity' if source_profile=='rosmaster_dock_sim' else 'simulated_joint_position'),'state_valid':True,
+                'measured_response_kind':response_kind(source_profile),'state_valid':True,
                 'command_source':self.meta['command_source'],'image_path':filename,
                 'camera':{'timestamp_ns':timestamp,'source_timestamp_ns':timestamp,'sequence':self.count},
                 'applied_command':env.applied_command(),
