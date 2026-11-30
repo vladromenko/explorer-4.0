@@ -7,9 +7,11 @@ import marshal
 import json
 import uuid
 import time
+import os
 from pathlib import Path
 import cv2
 from explorer4.paths import DATA
+from .diagnostics import base_pose
 
 
 class SimCapture:
@@ -25,6 +27,7 @@ class SimCapture:
         self.count=0
         self.finished=False
         self.storage_checked_at=0.
+        self.checkpoint_at=0.
         self.rows=(self.root/'samples.jsonl').open('w')
         self.meta={'profile':env.profile,'camera':env.camera,'domain':'sim','seed':int(seed),'model':env.manifest,
                    'episode_parameters':env.episode_parameters,'task':getattr(env,'task_text',None),
@@ -47,11 +50,13 @@ class SimCapture:
         filename=f'{self.count:06d}.png'
         if not cv2.imwrite(str(self.root/filename),cv2.cvtColor(image,cv2.COLOR_RGB2BGR)):
             raise OSError('Unable to save simulator camera')
+        source_profile=getattr(env,'source_profile',env.profile)
         sample={'observation.state':env.observation()['state'].tolist(),'action':list(map(float,action)),
+                'simulator_diagnostics':base_pose(env),
                 'observation_timestamp_ns':timestamp,'action_send_start_ns':timestamp,
                 'action_send_end_ns':timestamp,'action_available_ns':timestamp,'action_acknowledged':False,
                 'action_time_kind':'simulation_control_submission',
-                'measured_response_kind':('previous_command_estimate_no_wheel_feedback' if env.profile=='tank_dock_sim' else 'simulated_base_velocity' if env.profile=='rosmaster_dock_sim' else 'simulated_joint_position'),'state_valid':True,
+                'measured_response_kind':('previous_command_estimate_no_wheel_feedback' if source_profile=='tank_dock_sim' else 'simulated_base_velocity' if source_profile=='rosmaster_dock_sim' else 'simulated_joint_position'),'state_valid':True,
                 'command_source':self.meta['command_source'],'image_path':filename,
                 'camera':{'timestamp_ns':timestamp,'source_timestamp_ns':timestamp,'sequence':self.count},
                 'applied_command':env.applied_command(),
@@ -61,13 +66,21 @@ class SimCapture:
             sample.update(annotations)
         self.rows.write(json.dumps(sample)+'\n')
         self.count+=1
+        if self.meta.get('storage_receipt') and time.monotonic()-self.checkpoint_at>1:self.checkpoint()
+
+    def checkpoint(self):
+        from explorer4.fleet_config import atomic_write
+        self.rows.flush();os.fsync(self.rows.fileno())
+        atomic_write(self.root/'manifest.json',{**self.meta,'frames':self.count,'outcome':'aborted',
+            'capture_state':'incomplete','termination_reason':'capture_interrupted_before_finish'})
+        self.checkpoint_at=time.monotonic()
 
     def finish(self,outcome,reason):
         if self.finished:return self.root
         if outcome not in {'success','failure','aborted'}:raise ValueError('Unknown capture outcome')
         try:self.rows.flush()
         finally:self.rows.close()
-        self.meta.update(outcome=outcome,termination_reason=reason,frames=self.count)
+        self.meta.update(outcome=outcome,termination_reason=reason,frames=self.count,capture_state='closed')
         temporary=self.root/'manifest.json.tmp'
         temporary.write_text(json.dumps(self.meta,indent=2))
         temporary.replace(self.root/'manifest.json')

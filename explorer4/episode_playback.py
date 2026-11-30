@@ -30,6 +30,8 @@ def samples(ident,offset=0,limit=120):
 
 
 def install(app):
+    from .sim.shared_receipts import install as install_shared
+    install_shared(app)
     @app.get('/api/lab/episodes/{ident}')
     def episode(ident:str):return receipt(ident)
 

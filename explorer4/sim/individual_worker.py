@@ -17,6 +17,7 @@ from .input_epoch import InputEpoch
 from .isolation import policy as isolation_policy
 from .interaction import BOUNDED,PLAYGROUND,selected as interaction_mode
 from .capture_storage import prepare as prepare_storage
+from .diagnostics import base_pose
 from .studio import TaskCamera
 from explorer4.paths import ROOT,offline_environment
 from explorer4.profiles import profile as profile_contract
@@ -44,12 +45,14 @@ class IndividualWorker:
         cfg=profile_contract(self.env.profile)
         return {**self.state,'owner':self.lease.owner,'observation':self.env.observation()['state'].tolist(),'isolation':isolation_policy(),
                 'task':self.env.info(),'world_id':self.world_id,'timeline_id':self.timeline_id,
+                'simulator_diagnostics':base_pose(self.env),
                 'control_schema':{key:cfg.get(key) for key in ('channels','units','state_channels','state_units')},
                 'snapshot_monotonic_ns':time.monotonic_ns(),'input_epoch':self.input.value,
                 'recording_frames':self.capture.count if self.capture is not None else self.state['recording_frames']}
 
     def command(self,payload):
         name=payload['command'];token=payload.get('operator')
+        if self.lease.expire():self.pause('operator_heartbeat_expired')
         handlers={'claim':self.claim,'heartbeat':self.heartbeat,'release':self.release,'pause':self.pause_command,
             'profile':self.profile,'demonstrate':self.demonstrate,'record':self.record,'finish':self.finish,
             'reset':self.reset,'target':self.target,'neutral':self.neutral,'input':self.protected_input,'mode':self.mode}
@@ -167,6 +170,9 @@ class IndividualWorker:
         capture=SimCapture(self.env,self.state['seed'],provenance['command_source'],spool_parent=parent)
         capture.meta.update(provenance,control_owner=self.lease.owner,simulation_world_id=self.world_id,
             timeline_id=self.timeline_id,storage_receipt=storage,interaction_mode=self.state['interaction_mode'],episode_start_simulation_ns=round(self.env.elapsed*1e9))
+        try:capture.checkpoint()
+        except Exception:
+            capture.finish('aborted','capture_preparation_failed');raise
         self.capture=capture;self.last_capture_id=capture.ident
         self.state.update(recording=True,recording_frames=0,episode=None,capture_class=provenance['capture_class'],
                           recording_actor=provenance['recording_actor'])

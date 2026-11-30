@@ -491,5 +491,148 @@
     ],
     "start_source_episode": "f83324dba752428a897a2e9350361258",
     "start_source_real_plan": "df90f11b3b89ba67acc8c1a13e62d8781b79fc2e52c9322eed7f4fbac55371f0"
+  },
+  "so101_pick_place_sim_shared_interactive_v1": {
+    "robot": "so101",
+    "fps": 20,
+    "version": 1,
+    "task": "Pick up the cube, place it in the box, and withdraw the arm.",
+    "policy": "act",
+    "camera": "wrist",
+    "channels": [
+      "shoulder_pan",
+      "shoulder_lift",
+      "elbow_flex",
+      "wrist_flex",
+      "wrist_roll",
+      "gripper"
+    ],
+    "units": [
+      "degrees",
+      "degrees",
+      "degrees",
+      "degrees",
+      "degrees",
+      "percent_calibrated_range"
+    ],
+    "schema_status": "simulation_uncalibrated",
+    "recording_status": "not_verified",
+    "training_status": "not_verified",
+    "physical_skill_status": "not_applicable",
+    "domain": "sim",
+    "real_profile": "so101_pick_place",
+    "model_status": "upstream_uncalibrated",
+    "source_profile": "so101_pick_place_sim",
+    "stream_kind": "shared_world_robot_camera",
+    "observation_timeline": "shared_world_simulation_time"
+  },
+  "rosmaster_pick_place_sim_shared_interactive_v1": {
+    "robot": "rosmaster",
+    "fps": 20,
+    "version": 1,
+    "task": "Pick up the cube and place it in the box with the base stationary.",
+    "policy": "act",
+    "camera": "front",
+    "channels": [
+      "base_rotation",
+      "shoulder",
+      "elbow",
+      "wrist_pitch",
+      "wrist_roll",
+      "gripper"
+    ],
+    "units": [
+      "native_servo_degrees",
+      "native_servo_degrees",
+      "native_servo_degrees",
+      "native_servo_degrees",
+      "native_servo_degrees",
+      "native_servo_degrees"
+    ],
+    "schema_status": "simulation_uncalibrated",
+    "recording_status": "not_verified",
+    "training_status": "not_verified",
+    "physical_skill_status": "not_applicable",
+    "state_channels": [
+      "measured_base_rotation",
+      "measured_shoulder",
+      "measured_elbow",
+      "measured_wrist_pitch",
+      "measured_wrist_roll",
+      "measured_gripper"
+    ],
+    "state_provenance": "simulator observable state in the real profile channel order; not physical sensor data",
+    "camera_status": "orbbec_rgb_on_arm_480x640",
+    "image_shape": [
+      480,
+      640,
+      3
+    ],
+    "state_units": [
+      "native_servo_degrees",
+      "native_servo_degrees",
+      "native_servo_degrees",
+      "native_servo_degrees",
+      "native_servo_degrees",
+      "native_servo_degrees"
+    ],
+    "action_provenance": "submitted simulation control target; no hardware command or acknowledgement",
+    "base_rule": "base stays still (agent profile refuses drive input)",
+    "feature_scales": [
+      90.0,
+      90.0,
+      90.0,
+      90.0,
+      90.0,
+      90.0
+    ],
+    "domain": "sim",
+    "real_profile": "rosmaster_pick_place",
+    "model_status": "manufacturer_geometry_uncalibrated",
+    "source_profile": "rosmaster_pick_place_sim",
+    "stream_kind": "shared_world_robot_camera",
+    "observation_timeline": "shared_world_simulation_time"
+  },
+  "tank_dock_sim_shared_interactive_v1": {
+    "robot": "tank",
+    "fps": 20,
+    "version": 1,
+    "task": "Approach the visible target and stop inside the marked zone.",
+    "policy": "act",
+    "camera": "front",
+    "channels": [
+      "forward_velocity",
+      "yaw_velocity"
+    ],
+    "units": [
+      "m/s",
+      "rad/s"
+    ],
+    "schema_status": "simulation_uncalibrated",
+    "recording_status": "not_verified",
+    "training_status": "not_verified",
+    "physical_skill_status": "not_applicable",
+    "state_channels": [
+      "previous_forward_command",
+      "previous_yaw_command"
+    ],
+    "image_shape": [
+      400,
+      640,
+      3
+    ],
+    "manual_control_status": "operator_verified",
+    "state_provenance": "simulator observable state in the real profile channel order; not physical sensor data",
+    "action_provenance": "submitted simulation control target; no hardware command or acknowledgement",
+    "feature_scales": [
+      0.2,
+      0.5
+    ],
+    "domain": "sim",
+    "real_profile": "tank_dock",
+    "model_status": "native_geometry_planar_dynamics_uncalibrated",
+    "source_profile": "tank_dock_sim",
+    "stream_kind": "shared_world_robot_camera",
+    "observation_timeline": "shared_world_simulation_time"
   }
 }

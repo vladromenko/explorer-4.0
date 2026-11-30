@@ -5,6 +5,22 @@ from explorer4.sim.fleet import FleetWorld
 from explorer4.fleet_allocation import FleetAllocator
 
 
+def test_interactive_playground_uses_original_physics_beyond_task_deadlines():
+    world=FleetWorld(seed=3)
+    try:
+        original=copy.deepcopy(world.manifest)
+        for _ in range(450):world.step(ignore_task_boundaries=True)
+        assert world.data.time>22 and not any(view.done for view in world.views.values())
+        assert world.manifest==original and np.isfinite(world.data.qpos).all()
+        env=world.views['so101'].env;before=float(env.observation()['state'][0]);target=env.neutral_action().copy()
+        target[0]+=.2
+        for _ in range(10):world.step({'so101':target},ignore_task_boundaries=True)
+        after=float(env.observation()['state'][0]);assert after-before>.05
+        world.stop();assert world.operator is None and not world.controllers
+        assert world.views['so101'].target is None
+    finally:world.close()
+
+
 def test_shared_dynamics_complete_and_partial_reset_preserves_other_robots():
     world=FleetWorld(seed=1)
     try:

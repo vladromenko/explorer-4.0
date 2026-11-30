@@ -5,6 +5,7 @@ import json
 import signal
 import threading
 import time
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import cv2
 from mujoco.studio import viewer_protocol
@@ -13,6 +14,12 @@ from .fleet import FleetWorld
 from .ownership import OperatorLease
 from .room import scene_catalog
 from .studio import TaskCamera
+from .interaction import BOUNDED,PLAYGROUND,selected as interaction_mode
+from .input_epoch import InputEpoch
+from .isolation import policy as isolation_policy
+from .shared_capture import SharedCapture
+from .diagnostics import base_pose
+from explorer4.profiles import profile
 from explorer4.fleet_allocation import FleetAllocator
 
 
@@ -21,26 +28,49 @@ class FleetWorker:
         self.world=FleetWorld();self.lease=OperatorLease();self.guard=threading.RLock()
         self.alive=threading.Event();self.alive.set()
         self.state={'paused':True,'error':None,'rgb':None,'selected':'so101','snapshot_available':False,
-                    'frames':0,'mode':'manual','last_target':0.,'requested_scene':None}
+                    'frames':0,'mode':'manual','controller':'manual','last_target':0.,'requested_scene':None,
+                    'recording':False,'recording_frames':0,'finalizing':False,'shared_episode':None,
+                    'interaction_mode':BOUNDED,'held_input':False,'saved_groups':[]}
         self.saved=None;self.manual=None;self.scene='workshop';self.last_render=0.;self.scene_request=None
+        self.input=InputEpoch();self.capture=None;self.pending_save=None;self.saving=[];self.seed=0
+        self.hold_targets={name:view.env.neutral_action() for name,view in self.world.views.items()}
+        self.world_id=uuid.uuid4().hex;self.timeline_id=uuid.uuid4().hex
         self.handle=launch_web.launch(viewer_protocol.ViewerConfig(title='Explorer · shared laboratory',
             gfx='web',http_port=viewer_port,open_browser=False),plugins=[TaskCamera()])
         self.handle.set_model(self.world.model,data=self.world.data)
 
     def pause(self,reason='operator_stop'):
-        self.state.update(paused=True,mode='manual',stop_reason=reason,requested_scene=None)
-        self.manual=None;self.scene_request=None;self.world.stop();self.lease.release(force=True)
+        self.hold(reason);self.finish_capture(reason)
+        self.state.update(paused=True,stop_reason=reason,requested_scene=None)
+        self.scene_request=None;self.lease.release(force=True)
+
+    def hold(self,reason):
+        self.input.reset();self.manual=None;self.world.stop()
+        self.hold_targets={name:view.env.neutral_action() for name,view in self.world.views.items()}
+        self.state.update(held_input=False,mode='manual',controller='manual',
+            input_receipt={'reason':reason,'accepted_monotonic_ns':time.monotonic_ns(),'clock':'host_monotonic_ns'})
 
     def status(self):
+        env=self.world.views[self.state['selected']].env;cfg=profile(env.profile)
         return {**self.state,'owner':self.lease.owner,'world':self.world.info(),
-                'scene':self.scene,'scenes':scene_catalog()}
+                'scene':self.scene,'scenes':scene_catalog(),'world_id':self.world_id,'timeline_id':self.timeline_id,
+                'snapshot_monotonic_ns':time.monotonic_ns(),'input_epoch':self.input.value,'isolation':isolation_policy(),
+                'simulator_diagnostics':{name:base_pose(view.env) for name,view in self.world.views.items()},
+                'observation':env.observation()['state'].tolist(),'limits':[env.action_space.low.tolist(),env.action_space.high.tolist()],
+                'target':(self.manual or {}).get(self.state['selected'],self.hold_targets[self.state['selected']]),
+                'applied_command':env.applied_command(),
+                'control_schema':{key:cfg.get(key) for key in ('channels','units','state_channels','state_units')},
+                'save_retry_available':self.pending_save is not None and getattr(self.pending_save,'closed',False) and not self.state['finalizing'],
+                'recording_frames':self.capture.frames if self.capture is not None else self.state['recording_frames']}
 
     def command(self,payload):
         name=payload['command'];token=payload.get('operator')
+        if self.lease.expire():self.pause('operator_heartbeat_expired')
         handlers={'claim':self.claim,'heartbeat':self.heartbeat,'pause':self.stop,'release':self.release,
                   'select':self.select,'target':self.target,'demonstrate':self.demonstrate,
                   'scene':self.change_scene,'reset':self.reset,'snapshot':self.snapshot,
-                  'restore':self.restore,'allocation_check':self.allocation_check}
+                  'restore':self.restore,'allocation_check':self.allocation_check,'input':self.protected_input,
+                  'neutral':self.neutral,'mode':self.mode,'record':self.record,'finish':self.finish,'retry_save':self.retry_save}
         if name not in handlers:raise ValueError('Unknown fleet command')
         if name not in {'claim','pause','release'}:self.lease.require(token)
         if self.scene_request and name not in {'claim','heartbeat','pause','release'}:
@@ -48,7 +78,10 @@ class FleetWorker:
         handlers[name](payload)
         return {'ok':True}
 
-    def claim(self,payload):self.lease.claim(payload.get('operator'))
+    def claim(self,payload):
+        if self.lease.expire():self.pause('operator_heartbeat_expired')
+        previous=self.lease.owner;self.lease.claim(payload.get('operator'))
+        if previous!=self.lease.owner:self.finish_capture('control_owner_changed');self.hold('fresh_owner')
     def heartbeat(self,payload):pass
     def stop(self,payload):self.pause()
 
@@ -58,7 +91,9 @@ class FleetWorker:
     def select(self,payload):
         name=payload['agent']
         if name not in self.world.views:raise ValueError('Unknown robot')
-        self.pause();self.lease.claim(payload.get('operator'))
+        mode=interaction_mode(payload.get('interaction_mode',self.state['interaction_mode']))
+        if mode!=self.state['interaction_mode']:self.mode({'interaction_mode':mode})
+        self.hold('selected_robot_changed');self.state['paused']=self.capture is None
         self.world.assign_operator(name);self.state['selected']=name
 
     def target(self,payload):
@@ -67,11 +102,34 @@ class FleetWorker:
         if self.world.views[name].done:raise ValueError('Task finished; reset the selected robot')
         self.world.views[name].env.prepare_action(payload['target'])
         self.world.assign_operator(name);self.manual={name:payload['target']}
-        self.state.update(paused=False,last_target=time.monotonic())
+        self.state.update(paused=False,last_target=time.monotonic(),held_input=True)
+
+    def protected_input(self,payload):
+        receipt=self.input.accept(payload);self.target(payload);self.state['input_receipt']=receipt
+
+    def neutral(self,payload):
+        if self.state['held_input']:self.hold('input_released')
+        else:
+            self.input.reset();self.state['input_receipt']={'reason':'input_already_released','target_changed':False,
+                'accepted_monotonic_ns':time.monotonic_ns(),'clock':'host_monotonic_ns'}
+
+    def mode(self,payload):
+        selected=interaction_mode(payload.get('interaction_mode'))
+        if selected==self.state['interaction_mode']:return
+        self.finish_capture('interaction_mode_changed');self.hold('interaction_mode_changed')
+        self.state.update(interaction_mode=selected,paused=True)
+        if selected==PLAYGROUND:
+            for view in self.world.views.values():
+                if view.done:
+                    view.env.steps=int((float(self.world.data.time)-view.epoch)/view.env.dt)
+                    view.env.elapsed=float(self.world.data.time)-view.epoch
+                    view.done=False;view.target=None
 
     def demonstrate(self,payload):
+        if self.capture is not None or self.state['finalizing']:raise ValueError('Finish recording first')
         self.world.reset(int(payload.get('seed',0)));self.world.demonstrate();self.manual=None
-        self.state.update(paused=False,mode='scripted_expert',error=None,frames=0)
+        self.timeline_id=uuid.uuid4().hex;self.input.reset()
+        self.state.update(paused=False,mode='scripted_expert',controller='scripted_expert',error=None,frames=0,interaction_mode=BOUNDED)
         self.handle.set_model(self.world.model,data=self.world.data)
 
     def change_scene(self,payload):
@@ -105,6 +163,8 @@ class FleetWorker:
                 return False
             previous=self.world;self.world=replacement;self.saved=None
             self.scene=request['scene'];self.scene_request=None;self.last_render=time.monotonic()
+            self.world_id=uuid.uuid4().hex;self.timeline_id=uuid.uuid4().hex;self.seed=request['seed']
+            self.hold('scene_loaded')
             self.state.update(error=None,snapshot_available=False,frames=0,rgb=preview,requested_scene=None)
             self.handle.set_model(self.world.model,data=self.world.data)
         previous.close()
@@ -118,6 +178,8 @@ class FleetWorker:
     def reset(self,payload):
         self.pause();self.lease.claim(payload.get('operator'))
         self.world.reset(int(payload.get('seed',0)),payload.get('agent'))
+        self.hold('scene_reset')
+        self.timeline_id=uuid.uuid4().hex;self.seed=int(payload.get('seed',0))
         self.state.update(error=None);self.handle.set_model(self.world.model,data=self.world.data)
 
     def snapshot(self,payload):
@@ -127,6 +189,8 @@ class FleetWorker:
     def restore(self,payload):
         if self.saved is None:raise ValueError('Save a snapshot first')
         self.pause();self.world.restore(self.saved);self.world.stop()
+        self.hold('snapshot_restored')
+        self.timeline_id=uuid.uuid4().hex
         self.state['selected']=self.saved['lease_state']['selected']
 
     def allocation_check(self,payload):
@@ -141,8 +205,11 @@ class FleetWorker:
     def advance(self):
         if not self.state['paused']:
             try:
-                info=self.world.step(self.manual);self.state['frames']+=1
-                if all(value['done'] for value in info['robots'].values()):self.pause()
+                actions={**self.hold_targets,**(self.manual or {})} if self.state['mode']=='manual' else self.manual
+                if self.capture is not None:self.capture.add(actions or {},self.state['selected'],self.state.get('input_receipt',{}),
+                    held_agent=self.state['selected'] if self.state['held_input'] else None)
+                info=self.world.step(actions,ignore_task_boundaries=self.state['interaction_mode']==PLAYGROUND);self.state['frames']+=1
+                if all(value['done'] for value in info['robots'].values()):self.pause('native_task_boundary')
             except Exception as error:
                 self.pause();self.state['error']=str(error)
 
@@ -150,8 +217,8 @@ class FleetWorker:
         self.load_scene()
         with self.guard:
             if self.lease.expire():self.pause('operator_heartbeat_expired')
-            if not self.state['paused'] and self.state['mode']=='manual' and started-self.state['last_target']>.75:
-                self.pause('target_expired')
+            if self.state['held_input'] and self.state['mode']=='manual' and started-self.state['last_target']>.75:
+                self.hold('input_expired')
             self.advance()
             if started-self.last_render>.2 or self.state['rgb'] is None:
                 self.state['rgb']=self.preview(self.world,self.state['selected'])
@@ -161,6 +228,50 @@ class FleetWorker:
     def close(self):
         with self.guard:
             self.pause();self.handle.close();self.world.close()
+        for thread in self.saving:thread.join(timeout=60)
+
+    def record(self,payload):
+        if self.capture is not None or self.state['finalizing']:raise ValueError('Recording is active or saving')
+        if self.pending_save is not None:raise ValueError('Resolve the retained shared native save before starting another capture')
+        if self.state['mode']!='manual':raise ValueError('Interactive shared capture requires manual mode; expert collection uses existing FleetCorrections')
+        capture=SharedCapture(self.world,self.lease.owner,payload,world_id=self.world_id,timeline_id=self.timeline_id,
+            scene=self.scene,interaction_mode=self.state['interaction_mode'],controller=self.state['mode'],seed=self.seed)
+        self.capture=capture;self.pending_save=None
+        self.state.update(recording=True,recording_frames=0,shared_episode=None,
+            recording_actor=capture.meta['recording_actor'],capture_class=capture.meta['capture_class'])
+        if self.state['paused']:self.hold('recording_started_neutral');self.state['paused']=False
+
+    def finish(self,payload):
+        self.hold('recording_finished');self.state['paused']=True;self.finish_capture('operator_finished')
+
+    def finish_capture(self,reason):
+        if self.capture is None:return
+        pending=self.capture;self.capture=None;self.pending_save=pending
+        try:pending.finish(reason)
+        except Exception as error:
+            self.state.update(recording=False,error='Shared capture retained: '+str(error));return
+        self.state.update(recording=False,recording_frames=pending.frames)
+        self.begin_save(pending)
+
+    def begin_save(self,pending):
+        self.state.update(finalizing=True,error=None)
+        thread=threading.Thread(target=self.save,args=(pending,),daemon=False);self.saving.append(thread);thread.start()
+
+    def retry_save(self,payload):
+        if self.pending_save is None or self.state['finalizing']:raise ValueError('No inactive shared native save to retry')
+        if not self.pending_save.closed:raise ValueError('Interrupted shared boundary retained; reconcile its spool before import')
+        self.begin_save(self.pending_save)
+
+    def save(self,pending):
+        try:
+            receipt=pending.export()
+            with self.guard:
+                self.state['saved_groups'].append(receipt)
+                if self.pending_save is pending:self.state['shared_episode']=receipt;self.pending_save=None
+        except Exception as error:
+            with self.guard:self.state['error']='Shared native save retained: '+str(error)
+        finally:
+            with self.guard:self.state['finalizing']=False
 
 
 def handler(worker):

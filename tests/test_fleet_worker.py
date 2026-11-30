@@ -9,12 +9,12 @@ from explorer4.sim.ownership import OperatorLease
 
 class World:
     def __init__(self,seed=0,scene='workshop'):
-        self.scene=scene;self.model=object();self.data=object();self.operator=None
-        self.views={name:SimpleNamespace(done=False,env=SimpleNamespace(prepare_action=Mock()))
+        self.scene=scene;self.model=object();self.data=SimpleNamespace(time=0.);self.operator=None
+        self.views={name:SimpleNamespace(done=False,env=SimpleNamespace(prepare_action=Mock(),neutral_action=lambda:[0]*6))
                     for name in ('so101','rosmaster','tank')}
         self.stop=Mock(side_effect=lambda:setattr(self,'operator',None));self.close=Mock()
         self.info=Mock(return_value={'robots':{name:{'done':False} for name in self.views}})
-        self.step=Mock(side_effect=lambda *_:self.info());self.restore=Mock()
+        self.step=Mock(side_effect=lambda *_,**__:self.info());self.restore=Mock()
         self.snapshot=Mock(side_effect=lambda:{'lease_state':dict(self.lease_state)})
         self.render=Mock(return_value=np.zeros((16,16,3),dtype=np.uint8))
 
@@ -29,6 +29,7 @@ def worker(monkeypatch):
         'my-room-baseline':{'available':True},'my-room-editable':{'available':False,'reason':'Private asset hash changed'}})
     value=module.FleetWorker(8039);value.clock=[0.]
     value.lease=OperatorLease(clock=lambda:value.clock[0]);value.claim({'operator':'first-operator'})
+    value.world.stop.reset_mock()
     return value
 
 
@@ -126,3 +127,53 @@ def test_heavy_scene_preparation_keeps_heartbeat_service_responsive(worker,monke
     command(worker,'scene',scene='my-room-baseline');worker.load_scene()
     assert not errors and worker.lease.owner=='first-operator' and worker.lease.timeout==2.
     assert worker.world.scene=='my-room-baseline'
+
+
+def recording(worker):
+    capture=SimpleNamespace(frames=2,finish=Mock(),add=Mock())
+    worker.capture=capture;worker.begin_save=Mock();worker.state.update(recording=True,paused=False,held_input=True)
+    return capture
+
+
+def test_shared_neutral_and_robot_selection_keep_the_same_recording_owner(worker):
+    capture=recording(worker);epoch=worker.input.value;worker.manual={'so101':[1,2,3,4,5,6]}
+    command(worker,'neutral')
+    assert worker.capture is capture and not worker.state['held_input'] and worker.input.value!=epoch
+    assert worker.lease.owner=='first-operator' and not worker.state['paused']
+    command(worker,'select',agent='tank')
+    assert worker.capture is capture and worker.state['selected']=='tank' and not worker.state['paused']
+    assert worker.manual is None and worker.lease.owner=='first-operator'
+    capture.finish.assert_not_called()
+
+
+def test_shared_input_expiry_holds_without_ending_the_capture_or_lease(worker):
+    capture=recording(worker);worker.manual={'tank':[.1,0]};worker.state.update(last_target=0,rgb='fixture')
+    worker.last_render=1.;worker.tick(1.)
+    assert worker.capture is capture and worker.lease.owner=='first-operator' and not worker.state['held_input']
+    assert worker.manual is None and not worker.state['paused']
+    capture.finish.assert_not_called();worker.world.step.assert_called_once()
+
+
+def test_expired_heartbeat_request_stops_and_closes_capture_before_any_next_tick(worker):
+    capture=recording(worker);worker.clock[0]=3.;worker.manual={'tank':[.1,0]}
+    with pytest.raises(ValueError):command(worker,'heartbeat')
+    assert worker.capture is None and worker.state['paused'] and worker.lease.owner is None
+    assert worker.manual is None and worker.state['stop_reason']=='operator_heartbeat_expired'
+    capture.finish.assert_called_once_with('operator_heartbeat_expired');worker.begin_save.assert_called_once_with(capture)
+
+
+def test_mode_change_is_an_explicit_shared_recording_boundary(worker):
+    capture=recording(worker)
+    with pytest.raises(ValueError):command(worker,'mode',interaction_mode='invalid')
+    assert worker.capture is capture
+    command(worker,'mode',interaction_mode='playground_v1')
+    assert worker.capture is None and worker.state['paused'] and worker.lease.owner=='first-operator'
+    capture.finish.assert_called_once_with('interaction_mode_changed')
+
+
+def test_shared_hold_is_latched_instead_of_chasing_later_measurement_noise(worker):
+    env=worker.world.views['so101'].env;env.neutral_action=lambda:[3.]*6
+    worker.state.update(held_input=True,paused=False);command(worker,'neutral')
+    env.neutral_action=lambda:[4.]*6;epoch=worker.input.value;command(worker,'neutral');worker.advance()
+    assert worker.input.value!=epoch and worker.hold_targets['so101']==[3.]*6
+    assert worker.world.step.call_args.args[0]['so101']==[3.]*6

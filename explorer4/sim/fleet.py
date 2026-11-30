@@ -184,14 +184,14 @@ class FleetWorld:
             env.filtered=hold.copy();env.pending=hold.copy();view.target=None
         self.last_actions.clear()
 
-    def step(self,actions=None,duration=.05,*,stop_at_control_boundary=False):
+    def step(self,actions=None,duration=.05,*,stop_at_control_boundary=False,ignore_task_boundaries=False):
         if not 0<duration<=1:raise ValueError('Finite step duration in (0,1] required')
         actions=actions or {}
         for name,action in actions.items():
             if name not in self.views:raise ValueError('Unknown robot')
             self.views[name].env.prepare_action(action)  # validate all before any physics
-        end=self.data.time+duration
-        while self.data.time<end-1e-10:
+        end=self.data.time+duration;completed_boundary=False
+        while self.data.time<end-1e-10 and not (stop_at_control_boundary and completed_boundary):
             for name,v in self.views.items():
                 e=v.env;v.read()
                 if not v.done and v.target is None:
@@ -207,13 +207,12 @@ class FleetWorld:
                 if not v.done and self.data.time-v.epoch>=(e.steps+1)*e.dt-1e-10:
                     completed_boundary=True
                     v.read(forward=True);v.result=e.complete_step(v.target);v.target=None
-                    v.done=bool(v.result[2] or v.result[3])
+                    v.done=bool(v.result[2] or v.result[3]) and not ignore_task_boundaries
                     if v.done:
                         self.controllers.pop(v.name,None)
                         hold=np.zeros(e.action_space.shape) if isinstance(e,MobileDock) else e.data.qpos[:6].copy()
                         e.pending=hold.copy();e.filtered=hold.copy()
             if not np.isfinite(self.data.qpos).all():raise RuntimeError('Non-finite fleet physics')
-            if stop_at_control_boundary and completed_boundary:break
         for v in self.views.values():v.read(forward=True)
         return self.info()
 

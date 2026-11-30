@@ -24,6 +24,7 @@ class Capture:
     def __init__(self,env,seed,source,**kwargs):
         self.ident='capture-fixture';self.count=0;self.meta={'profile':env.profile,'command_source':source}
         self.finish=Mock(return_value=None)
+        self.checkpoint=Mock()
 
 
 @pytest.fixture
@@ -154,3 +155,11 @@ def test_changing_mode_is_a_recording_boundary_and_invalid_mode_preserves_the_ca
     assert worker.capture is None and worker.state['paused'] and worker.input.value!=epoch
     assert pending.finish.call_args.args==('aborted','interaction_mode_changed')
     assert pending.meta['interaction_mode']=='bounded_task_v1' and pending.meta['training_eligible'] is False
+
+
+def test_expired_heartbeat_request_closes_capture_before_another_tick_can_advance(worker):
+    command(worker,'record',actor='codex_agent');pending=worker.capture;worker.clock[0]=3.
+    with pytest.raises(ValueError):command(worker,'heartbeat')
+    assert worker.capture is None and worker.state['paused'] and worker.lease.owner is None
+    assert worker.state['stop_reason']=='operator_heartbeat_expired'
+    pending.finish.assert_called_once_with('aborted','operator_heartbeat_expired')

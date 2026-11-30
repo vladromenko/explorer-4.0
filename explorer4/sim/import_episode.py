@@ -24,6 +24,7 @@ def import_locked(root,review):
     meta=json.loads((root/'manifest.json').read_text())
     if meta['domain']!='sim' or meta['frames']<1:
         raise ValueError('Empty or invalid simulation capture')
+    if meta.get('capture_state')=='incomplete':raise ValueError('Interrupted capture retained; explicitly reconcile its boundary before native import')
     if meta.get('segment_role')=='fleet_correction':
         from explorer4.fleet_corrections import validate as validate_fleet
         if review is None:raise ValueError('Fleet correction requires explicit review')
