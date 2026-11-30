@@ -1,5 +1,5 @@
 """ROS source admission is read-only and bound to one exact virtual world/timeline."""
-import json,time
+import json,time,sys
 from types import SimpleNamespace
 from unittest.mock import Mock
 import pytest
@@ -40,3 +40,31 @@ def test_observer_cannot_publish_actuator_topics(robot,key):
     value=Observer.__new__(Observer);value.node=Mock()
     with pytest.raises(ValueError):value.emit(robot,key,object())
     value.node.create_publisher.assert_not_called()
+
+
+def paused_observer(monkeypatch):
+    clock=SimpleNamespace(clock=SimpleNamespace(sec=0,nanosec=0))
+    monkeypatch.setitem(sys.modules,'rosgraph_msgs.msg',SimpleNamespace(Clock=lambda:clock))
+    for name in ('transforms','joint_state','odometry','imu'):
+        monkeypatch.setattr('explorer4.sim.ros_messages.'+name,lambda *_:[])
+    counts={'/tf':1};value=Observer.__new__(Observer)
+    value.node=Mock();value.node.count_subscribers.side_effect=lambda topic:counts.get(topic,0)
+    value.clock=Mock();value.tf=Mock();value.emit=Mock();value.root='test'
+    value.source=SimpleNamespace(kind='individual');value.last_state=None;value.last_subscribers=-1;value.state_subscribers={}
+    snapshot={'simulation_time_ns':0,'robots':{'rosmaster':{'imu':{'source':'fixture'}}},'native_recording':{'active':False}}
+    return value,counts,snapshot
+
+
+def test_paused_late_state_subscriber_receives_state_without_needing_a_new_tf_subscriber(monkeypatch):
+    value,counts,snapshot=paused_observer(monkeypatch);value.state(snapshot);value.emit.reset_mock();value.tf.reset_mock()
+    counts['/homebrain_sim/individual/rosmaster/ground_truth/joint_states']=1
+    value.state(snapshot)
+    assert {row.args[1] for row in value.emit.call_args_list}=={'ground_truth/joint_states','ground_truth/odometry','imu'}
+    value.tf.sendTransform.assert_called_once();assert value.last_state==0
+
+
+def test_paused_unchanged_subscribers_do_not_continuously_republish_state(monkeypatch):
+    value,counts,snapshot=paused_observer(monkeypatch);value.state(snapshot);value.emit.reset_mock();value.tf.reset_mock()
+    value.state(snapshot);value.state(snapshot)
+    value.emit.assert_not_called();value.tf.sendTransform.assert_not_called()
+    assert value.clock.publish.call_count==3

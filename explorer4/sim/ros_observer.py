@@ -33,7 +33,7 @@ class Observer:
         self.publishers={};self.counts={};self.tf=TransformBroadcaster(node)
         self.clock=node.create_publisher(Clock,'/clock',QoSProfile(depth=1,reliability=ReliabilityPolicy.RELIABLE))
         self.status=node.create_publisher(String,'/homebrain_sim/status',1)
-        self.last_state=None;self.last_subscribers=-1;self.last_packet=None;self.last_packet_time=None
+        self.last_state=None;self.last_subscribers=-1;self.last_packet=None;self.last_packet_time=None;self.state_subscribers={}
         self.native_recording=None
 
     def emit(self,robot,key,value):
@@ -47,7 +47,11 @@ class Observer:
         self.native_recording=value.get('native_recording')
         stamp=value['simulation_time_ns'];clock=Clock();clock.clock.sec=stamp//10**9;clock.clock.nanosec=stamp%10**9;self.clock.publish(clock)
         subscribers=self.node.count_subscribers('/tf')
-        if stamp!=self.last_state or subscribers>self.last_subscribers:
+        topics=[f'/homebrain_sim/{self.source.kind}/{robot}/{key}' for robot,row in value['robots'].items()
+            for key in ['ground_truth/joint_states']+(['ground_truth/odometry'] if robot!='so101' else [])+(['imu'] if row['imu'] else [])]
+        states={topic:self.node.count_subscribers(topic) for topic in topics}
+        joined=any(count>self.state_subscribers.get(topic,-1) for topic,count in states.items())
+        if stamp!=self.last_state or subscribers>self.last_subscribers or joined:
             transforms=[]
             for robot,row in value['robots'].items():
                 transforms.extend(messages.transforms(self.root,robot,row,stamp))
@@ -55,7 +59,7 @@ class Observer:
                 if robot!='so101':self.emit(robot,'ground_truth/odometry',messages.odometry(self.root,robot,row,stamp))
                 if row['imu']:self.emit(robot,'imu',messages.imu(self.root,robot,row,stamp))
             self.tf.sendTransform(transforms);self.last_state=stamp
-        self.last_subscribers=subscribers
+        self.last_subscribers=subscribers;self.state_subscribers=states
 
     def packet(self):
         value=self.source.packet()
