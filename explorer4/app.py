@@ -71,6 +71,26 @@ ROBOT_NAMES={'so101':'SO-101','tank':'Tank','rosmaster':'ROSMASTER'}
 DEVICE_PATHS={'leader':'/dev/so101-leader','follower':'/dev/so101-follower',
               'wrist':'/dev/v4l/by-id/usb-HD_USB_Camera_HD_USB_Camera-video-index0'}
 
+def tank_drive_pad(drive_key, stop):
+    """Bind native pointer inputs through NiceGUI, preserving HTML sanitization."""
+    cells=[('up_left','↖','Вперёд влево'),('up','↑','Вперёд'),('up_right','↗','Вперёд вправо'),
+           ('left','←','Поворот влево'),(None,'STOP','STOP'),('right','→','Поворот вправо'),
+           ('down_left','↙','Назад влево'),('down','↓','Назад'),('down_right','↘','Назад вправо')]
+    with ui.element('div').props('id=tank-drive-pad').style(
+            'display:grid;grid-template-columns:repeat(3,72px);gap:8px;touch-action:none;user-select:none'):
+        for key, label, title in cells:
+            button=ui.button(label, color='primary' if key else 'negative').props(f'aria-label="{title}"')
+            button.style('min-width:64px;min-height:48px;touch-action:none')
+            if key:
+                payload=f"key:{json.dumps(key)},source:'pointer:'+e.pointerId"
+                button.on('pointerdown',drive_key,js_handler=(
+                    "e => {e.currentTarget.setPointerCapture(e.pointerId);e.preventDefault();"
+                    f"emit({{{payload},pressed:true}});}}"))
+                for event in ('pointerup','pointercancel','lostpointercapture'):
+                    button.on(event,drive_key,js_handler=f"e => emit({{{payload},pressed:false}})")
+            else:
+                button.on('click',stop)
+
 def inventory():
     held=owners(list(DEVICE_PATHS.values()))
     return {k:{'present':Path(v).exists(),'owners':[o for o in held if str(Path(v).resolve()) in o['devices']]}
@@ -544,17 +564,7 @@ def index(request:Request):
             tank_help=ui.label('').classes('notice')
             ui.html('<img src="/api/live/camera.mjpg?robot=tank" alt="Камера появится после включения управления" style="width:100%;aspect-ratio:8/5;object-fit:contain;background:#10161f">').style('width:100%;max-width:640px')
             ui.label('Стрелки или W/A/S/D; две клавиши вместе — движение по дуге. ↙ и ↘ — назад по дуге в выбранную сторону. Отпускание — остановка; пробел — STOP.')
-            ui.html('''<div id="tank-drive-pad" style="display:grid;grid-template-columns:repeat(3,72px);gap:8px;touch-action:none;user-select:none">'''+''.join(
-                f'''<button class="q-btn bg-primary text-white" style="min-width:64px;min-height:48px;touch-action:none"
-                aria-label="{title}"
-                onpointerdown="this.setPointerCapture(event.pointerId);emitEvent('tank_key',{{key:'{key}',pressed:true,source:'pointer:'+event.pointerId}})"
-                onpointerup="emitEvent('tank_key',{{key:'{key}',pressed:false,source:'pointer:'+event.pointerId}})"
-                onpointercancel="emitEvent('tank_key',{{key:'{key}',pressed:false,source:'pointer:'+event.pointerId}})"
-                onlostpointercapture="emitEvent('tank_key',{{key:'{key}',pressed:false,source:'pointer:'+event.pointerId}})">{label}</button>'''
-                if key else '<button class="q-btn bg-negative text-white" onclick="emitEvent(\'operator_stop\')" aria-label="STOP">STOP</button>'
-                for key,label,title in [('up_left','↖','Вперёд влево'),('up','↑','Вперёд'),('up_right','↗','Вперёд вправо'),
-                                        ('left','←','Поворот влево'),(None,'STOP','STOP'),('right','→','Поворот вправо'),
-                                        ('down_left','↙','Назад влево'),('down','↓','Назад'),('down_right','↘','Назад вправо')])+'</div>')
+            tank_drive_pad(drive_key,lambda:lost('клавиша STOP'))
         with ui.tabs() as tabs:
             management=ui.tab('Управление',icon='tune')
             record=ui.tab('Запись',icon='fiber_manual_record')
