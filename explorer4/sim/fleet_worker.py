@@ -14,7 +14,7 @@ from .fleet import FleetWorld
 from .ownership import OperatorLease,view_preparation,require_claim
 from .room import scene_catalog
 from .studio import TaskCamera
-from .control_schema import schema as control_schema
+from .control_schema import schema as control_schema,active_channels,released_target
 from .interaction import BOUNDED,PLAYGROUND,selected as interaction_mode
 from .input_epoch import InputEpoch
 from .isolation import policy as isolation_policy
@@ -48,9 +48,15 @@ class FleetWorker:
         self.scene_request=None;self.lease.release(force=True)
 
     def hold(self,reason):
+        channels=self.state.get('active_channels') if reason in {'input_released','input_expired','selected_robot_changed'} else None
+        targets=({name:released_target(view.env,channels if name==self.state['selected'] else [])
+                  for name,view in self.world.views.items()} if channels is not None else None)
         self.input.reset();self.manual=None;self.world.stop()
-        self.hold_targets={name:view.env.neutral_action() for name,view in self.world.views.items()}
-        self.state.update(held_input=False,mode='manual',controller='manual',
+        if targets is not None:
+            for name,target in targets.items():
+                env=self.world.views[name].env;env.pending=env.prepare_action(target);env.filtered=env.pending.copy()
+        self.hold_targets=targets if targets is not None else {name:view.env.neutral_action() for name,view in self.world.views.items()}
+        self.state.update(held_input=False,mode='manual',controller='manual',active_channels=None,
             input_receipt={'reason':reason,'accepted_monotonic_ns':time.monotonic_ns(),'clock':'host_monotonic_ns'})
 
     def status(self):
@@ -111,10 +117,13 @@ class FleetWorker:
         if self.world.views[name].done:raise ValueError('Task finished; reset the selected robot')
         self.world.views[name].env.prepare_action(payload['target'])
         self.world.assign_operator(name);self.manual={name:payload['target']}
-        self.state.update(paused=False,last_target=time.monotonic(),held_input=True)
+        self.state.update(paused=False,last_target=time.monotonic(),held_input=True,active_channels=None)
 
     def protected_input(self,payload):
-        receipt=self.input.accept(payload);self.target(payload);self.state['input_receipt']=receipt
+        channels=active_channels(payload);receipt=self.input.accept(payload);self.target(payload)
+        self.state['active_channels']=channels
+        if channels is not None:receipt['active_channels']=channels
+        self.state['input_receipt']=receipt
 
     def neutral(self,payload):
         if self.state['held_input']:self.hold('input_released')

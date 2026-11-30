@@ -98,3 +98,24 @@ def test_versioned_shared_world_integrates_mobile_base_arm_and_all_peer_robots()
         assert world.views['so101'].env.profile=='so101_pick_place_sim'
         assert world.views['tank'].env.profile=='tank_dock_sim'
     finally:world.close()
+
+
+def test_repeated_base_only_pulses_preserve_inactive_arm_goals(env):
+    from explorer4.sim.control_schema import released_target
+    latched=env.from_radians(env.pending[3:]).copy()
+    for pulse in range(8):
+        target=np.r_[[.04 if pulse%2 else -.04,0.,0.],latched]
+        for _ in range(8):env.step(target)
+        hold=released_target(env,[0]);env.pending=env.prepare_action(hold);env.filtered=env.pending.copy()
+        for _ in range(8):env.step(hold)
+        assert np.allclose(hold[3:],latched,atol=1e-12,rtol=0)
+    assert abs(env.observation()['state'][4]-latched[1])<.3
+
+
+def test_release_discards_only_the_actively_held_arm_target(env):
+    from explorer4.sim.control_schema import released_target
+    old=env.neutral_action();old[3]+=2.;old[4]+=1.
+    env.pending=env.prepare_action(old)
+    measured=env.neutral_action();hold=released_target(env,[3])
+    assert hold[3]==measured[3] and abs(hold[4]-old[4])<1e-12
+    assert hold[:3]==[0.,0.,0.] and hold[3]!=old[3]

@@ -19,7 +19,7 @@ from .interaction import BOUNDED,PLAYGROUND,selected as interaction_mode
 from .capture_storage import prepare as prepare_storage
 from .diagnostics import base_pose
 from .studio import TaskCamera
-from .control_schema import schema as control_schema
+from .control_schema import schema as control_schema,active_channels,released_target
 from explorer4.paths import ROOT,offline_environment
 from explorer4.profiles import profile as profile_contract
 
@@ -84,9 +84,10 @@ class IndividualWorker:
 
     def hold(self,reason):
         self.input.reset()
-        target=self.env.neutral_action();prepared=self.env.prepare_action(target)
+        channels=self.state.get('active_channels') if reason in {'input_released','input_expired'} else None
+        target=released_target(self.env,channels);prepared=self.env.prepare_action(target)
         self.env.pending=np.array(prepared,copy=True);self.env.filtered=np.array(prepared,copy=True)
-        self.state.update(target=list(target),held_input=False,last_input=time.monotonic(),
+        self.state.update(target=list(target),held_input=False,active_channels=None,last_input=time.monotonic(),
             input_receipt={'reason':reason,'accepted_monotonic_ns':time.monotonic_ns(),'clock':'host_monotonic_ns'})
 
     def neutral(self,payload):
@@ -172,12 +173,14 @@ class IndividualWorker:
             raise ValueError('Invalid finite simulation action vector')
         if self.state['outcome']:raise ValueError('Task finished; reset the scene')
         self.state.update(target=np.clip(target,self.env.action_space.low,self.env.action_space.high).tolist(),
-            last_input=time.monotonic(),paused=False,held_input=True,
+            last_input=time.monotonic(),paused=False,held_input=True,active_channels=None,
             input_receipt={'accepted_monotonic_ns':time.monotonic_ns(),'clock':'host_monotonic_ns','protocol':'legacy_target'})
 
     def protected_input(self,payload):
-        receipt=self.input.accept(payload)
-        self.target(payload);self.state['input_receipt']=receipt
+        channels=active_channels(payload);receipt=self.input.accept(payload)
+        self.target(payload);self.state['active_channels']=channels
+        if channels is not None:receipt['active_channels']=channels
+        self.state['input_receipt']=receipt
 
     def record(self,payload):
         if self.capture is not None or self.state['finalizing']:raise ValueError('Recording is active or saving')

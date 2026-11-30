@@ -182,3 +182,14 @@ def test_stop_cancels_passive_view_and_fences_its_delayed_claim(worker):
     assert worker.env.profile=='so101_pick_place_sim' and worker.state['view_preparation_id'] is None
     with pytest.raises(ValueError):command(worker,'claim',expected_input_epoch=epoch,expected_view_id='view-stop')
     assert worker.lease.owner is None
+
+
+def test_release_uses_protected_active_channels_to_discard_only_the_held_goal(worker):
+    worker.env.from_radians=lambda values:np.asarray(values)
+    command(worker,'input',target=[5,7,0,0,0,0],active_channels=[0],input_epoch=worker.input.value,
+            sequence=0,snapshot_monotonic_ns=module.time.monotonic_ns())
+    worker.env.pending=np.array([5.,7,0,0,0,0]);worker.env.q[:2]=[.25,2.]
+    assert worker.state['input_receipt']['active_channels']==[0]
+    command(worker,'neutral')
+    assert worker.state['target'][:2]==[.25,7.]
+    assert worker.env.pending[:2].tolist()==[.25,7.] and worker.state['active_channels'] is None

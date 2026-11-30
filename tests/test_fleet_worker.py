@@ -194,3 +194,22 @@ def test_shared_stop_fences_late_post_load_claim_even_when_no_motion_lease_was_h
     epoch=worker.input.value;command(worker,'release')
     assert worker.state['view_preparation_id'] is None and worker.lease.owner is None
     with pytest.raises(ValueError):command(worker,'claim',expected_input_epoch=epoch,expected_view_id='shared-stop')
+
+
+def test_shared_release_retains_other_agents_and_inactive_joint_goals(worker):
+    for view in worker.world.views.values():
+        env=view.env;env.pending=np.array([5.,7,0,0,0,0]);env.from_radians=lambda q:np.asarray(q)
+        env.prepare_action=lambda target:np.asarray(target,dtype=float);env.neutral_action=lambda:[.25,2.,0,0,0,0]
+    worker.world.views['tank'].env.pending=np.array([.1,.2])
+    worker.world.views['tank'].env.neutral_action=lambda:[0.,0.]
+    def stop():
+        worker.world.operator=None
+        for view in worker.world.views.values():view.env.pending=np.asarray(view.env.neutral_action())
+    worker.world.stop.side_effect=stop
+    worker.state.update(selected='rosmaster',active_channels=[0],held_input=True)
+    worker.hold('input_released')
+    assert worker.hold_targets['rosmaster'][:2]==[.25,7.]
+    assert worker.hold_targets['so101'][:2]==[5.,7.]
+    assert worker.hold_targets['tank']==[0.,0.]
+    assert worker.world.views['so101'].env.pending[:2].tolist()==[5.,7.]
+    assert worker.state['active_channels'] is None and not worker.state['held_input']
