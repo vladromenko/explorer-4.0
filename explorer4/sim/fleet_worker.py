@@ -35,6 +35,7 @@ class FleetWorker:
         self.input=InputEpoch();self.capture=None;self.pending_save=None;self.saving=[];self.seed=0
         self.hold_targets={name:view.env.neutral_action() for name,view in self.world.views.items()}
         self.world_id=uuid.uuid4().hex;self.timeline_id=uuid.uuid4().hex
+        self.state['rgb']=self.warm_cameras(self.world,self.state['selected']);self.last_render=time.monotonic()
         self.handle=launch_web.launch(viewer_protocol.ViewerConfig(title='Explorer · shared laboratory',
             gfx='web',http_port=viewer_port,open_browser=False),plugins=[TaskCamera()])
         self.handle.set_model(self.world.model,data=self.world.data)
@@ -149,7 +150,7 @@ class FleetWorker:
         replacement=None
         try:
             replacement=FleetWorld(request['seed'],request['scene'])
-            preview=self.preview(replacement,selected)
+            preview=self.warm_cameras(replacement,selected)
             if not self.replace_scene(request,replacement,preview):replacement.close()
         except Exception as error:
             if replacement is not None and replacement is not self.world:replacement.close()
@@ -174,6 +175,11 @@ class FleetWorker:
         ok,jpg=cv2.imencode('.jpg',cv2.cvtColor(world.render(selected),cv2.COLOR_RGB2BGR),[cv2.IMWRITE_JPEG_QUALITY,70])
         if not ok:raise RuntimeError('Native simulation camera encoding failed')
         return base64.b64encode(jpg).decode()
+
+    def warm_cameras(self,world,selected):
+        for name in world.views:
+            if name!=selected:world.render(name)
+        return self.preview(world,selected)
 
     def reset(self,payload):
         self.pause();self.lease.claim(payload.get('operator'))
