@@ -2,6 +2,7 @@
 import json
 import sys
 import time
+import fcntl
 from pathlib import Path
 import cv2
 from explorer4.paths import DATA
@@ -13,6 +14,13 @@ def ingest(root,review=None):
     root=Path(root).resolve()
     if not any(root.is_relative_to(parent.resolve()) for parent in (DATA/'staging/sim', DATA/'checkpoints/sim-staging')):
         raise ValueError('Not an Explorer simulation spool')
+    with (root/'.native-import.lock').open('a') as lock:
+        try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError as error:raise ValueError('This capture already has a native importer') from error
+        return import_locked(root,review)
+
+
+def import_locked(root,review):
     meta=json.loads((root/'manifest.json').read_text())
     if meta['domain']!='sim' or meta['frames']<1:
         raise ValueError('Empty or invalid simulation capture')
@@ -30,8 +38,16 @@ def ingest(root,review=None):
     elif meta.get('training_label') is not None:raise ValueError('Unexpected expert target override')
     from .recording_intent import validate as validate_intent
     validate_intent(meta)
-    if (root/'imported.json').exists():
-        return json.loads((root/'imported.json').read_text())
+    from .import_recovery import saved
+    ident=saved(root,meta)
+    if ident is None:ident=write_native(root,meta)
+    result=validate(ident,domain='sim')
+    from explorer4.fleet_config import atomic_write
+    atomic_write(root/'imported.json',result)
+    return result
+
+
+def write_native(root,meta):
     from .capture_storage import finalization
     finalization(meta)
     writer=EpisodeWriter(meta['profile'],meta['session'],meta['scene'],
@@ -39,10 +55,9 @@ def ingest(root,review=None):
     add_samples(root,meta,writer)
     finalization(meta)
     ident=writer.finish(meta['outcome'],meta)
-    result=validate(ident,domain='sim')
     from explorer4.fleet_config import atomic_write
-    atomic_write(root/'imported.json',result)
-    return result
+    atomic_write(root/'native-saved.json',{'episode_id':ident,'domain':'sim','authoritative_catalog':True})
+    return ident
 
 
 def add_samples(root,meta,writer):
