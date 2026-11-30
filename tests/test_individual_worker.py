@@ -163,3 +163,22 @@ def test_expired_heartbeat_request_closes_capture_before_another_tick_can_advanc
     assert worker.capture is None and worker.state['paused'] and worker.lease.owner is None
     assert worker.state['stop_reason']=='operator_heartbeat_expired'
     pending.finish.assert_called_once_with('aborted','operator_heartbeat_expired')
+
+
+def test_passive_model_preparation_survives_loading_without_a_motion_lease(worker):
+    command(worker,'profile',profile='tank_dock_sim',view_only=True,view_preparation_id='view-one')
+    assert worker.lease.owner is None and worker.state['paused'] and worker.state['view_preparation_id']=='view-one'
+    worker.clock[0]=5.;worker.load_profile()
+    assert worker.env.profile=='tank_dock_sim' and worker.lease.owner is None and worker.state['paused']
+    epoch=worker.input.value
+    command(worker,'claim',expected_input_epoch=epoch,expected_view_id='view-one')
+    assert worker.lease.owner=='first-operator' and worker.state['view_preparation_id'] is None
+    assert worker.state['paused'] and not worker.state['held_input']
+
+
+def test_stop_cancels_passive_view_and_fences_its_delayed_claim(worker):
+    command(worker,'profile',profile='tank_dock_sim',view_only=True,view_preparation_id='view-stop')
+    epoch=worker.input.value;command(worker,'release');worker.load_profile()
+    assert worker.env.profile=='so101_pick_place_sim' and worker.state['view_preparation_id'] is None
+    with pytest.raises(ValueError):command(worker,'claim',expected_input_epoch=epoch,expected_view_id='view-stop')
+    assert worker.lease.owner is None

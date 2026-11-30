@@ -2,6 +2,22 @@
 import time
 
 
+def view_preparation(payload):
+    if payload.get('view_only') is not True:return None
+    value=payload.get('view_preparation_id')
+    if not isinstance(value,str) or not 1<=len(value)<=200:raise ValueError('Invalid native view preparation request')
+    return value
+
+
+def require_claim(payload,epoch,preparation,owner=None):
+    if 'expected_input_epoch' in payload and payload['expected_input_epoch']!=epoch:
+        raise ValueError('Simulation stopped or changed while loading; press control again')
+    if 'expected_view_id' in payload and payload['expected_view_id']!=preparation:
+        raise ValueError('Simulation view preparation was cancelled; press control again')
+    if 'expected_view_id' in payload and payload.get('operator')!=owner:
+        raise ValueError('Simulation view preparation belongs to another page')
+
+
 class OperatorLease:
     def __init__(self, timeout=2., clock=time.monotonic):
         self.timeout=timeout;self.clock=clock;self.owner=None;self.updated=0.

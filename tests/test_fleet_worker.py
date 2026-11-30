@@ -177,3 +177,20 @@ def test_shared_hold_is_latched_instead_of_chasing_later_measurement_noise(worke
     env.neutral_action=lambda:[4.]*6;epoch=worker.input.value;command(worker,'neutral');worker.advance()
     assert worker.input.value!=epoch and worker.hold_targets['so101']==[3.]*6
     assert worker.world.step.call_args.args[0]['so101']==[3.]*6
+
+
+def test_shared_view_load_is_unowned_and_requires_a_fresh_same_page_claim(worker):
+    command(worker,'select',agent='tank',view_only=True,view_preparation_id='shared-view')
+    assert worker.lease.owner is None and worker.state['paused'] and worker.state['view_preparation_owner']=='first-operator'
+    epoch=worker.input.value
+    with pytest.raises(ValueError):worker.command({'command':'claim','operator':'different-operator',
+        'expected_input_epoch':epoch,'expected_view_id':'shared-view'})
+    command(worker,'claim',expected_input_epoch=epoch,expected_view_id='shared-view')
+    assert worker.state['paused'] and worker.lease.owner=='first-operator' and worker.state['view_preparation_id'] is None
+
+
+def test_shared_stop_fences_late_post_load_claim_even_when_no_motion_lease_was_held(worker):
+    command(worker,'select',agent='so101',view_only=True,view_preparation_id='shared-stop')
+    epoch=worker.input.value;command(worker,'release')
+    assert worker.state['view_preparation_id'] is None and worker.lease.owner is None
+    with pytest.raises(ValueError):command(worker,'claim',expected_input_epoch=epoch,expected_view_id='shared-stop')

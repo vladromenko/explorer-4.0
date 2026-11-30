@@ -11,7 +11,7 @@ from mujoco.studio import viewer_protocol
 from . import studio_viewer as launch_web
 from .capture import SimCapture
 from .factory import make,ENVIRONMENTS,EXPERTS
-from .ownership import OperatorLease
+from .ownership import OperatorLease,view_preparation,require_claim
 from .recording_intent import intent
 from .input_epoch import InputEpoch
 from .isolation import policy as isolation_policy
@@ -31,7 +31,7 @@ class IndividualWorker:
             'seed':0,'rgb':None,'frames':0,'outcome':None,'recording':False,'recording_frames':0,
             'finalizing':False,'episode':None,'profile':self.env.profile,'controller':'manual',
             'requested_profile':None,'limits':self.limits(),'held_input':False,'saved_episodes':[],
-            'interaction_mode':BOUNDED,'native_task_observation':None}
+            'interaction_mode':BOUNDED,'native_task_observation':None,'view_preparation_id':None,'view_preparation_owner':None}
         self.capture=None;self.teacher=None;self.saving=[];self.last_render=0.;self.request=None;self.input=InputEpoch()
         self.world_id=uuid.uuid4().hex;self.timeline_id=uuid.uuid4().hex;self.last_capture_id=None
         self.state['rgb']=self.preview(self.env);self.last_render=time.monotonic()
@@ -65,16 +65,21 @@ class IndividualWorker:
         return {'ok':True,'paused':self.state['paused']}
 
     def claim(self,payload):
+        require_claim(payload,self.input.value,self.state['view_preparation_id'],self.state['view_preparation_owner'])
+        if self.request is not None and self.request.get('view_id'):
+            if 'expected_view_id' in payload:raise ValueError('Wait for the selected native model')
+            self.pause('view_preparation_superseded')
         if self.lease.expire():self.pause('operator_heartbeat_expired')
         previous=self.lease.owner;self.lease.claim(payload.get('operator'))
         if previous!=self.lease.owner:
             self.finish_capture('aborted','control_owner_changed');self.hold('fresh_owner')
+        self.state.update(view_preparation_id=None,view_preparation_owner=None)
 
     def heartbeat(self,payload):pass
     def pause_command(self,payload):self.pause('explicit_pause')
 
     def release(self,payload):
-        if self.lease.owner==payload.get('operator'):self.pause('control_owner_released')
+        if payload.get('operator') in (self.lease.owner,self.state['view_preparation_owner']):self.pause('control_owner_released')
 
     def hold(self,reason):
         self.input.reset()
@@ -91,7 +96,7 @@ class IndividualWorker:
                 'accepted_monotonic_ns':time.monotonic_ns(),'clock':'host_monotonic_ns'}
 
     def pause(self,reason):
-        self.hold(reason);self.state.update(paused=True,controller='manual',stop_reason=reason,requested_profile=None)
+        self.hold(reason);self.state.update(paused=True,controller='manual',stop_reason=reason,requested_profile=None,view_preparation_id=None,view_preparation_owner=None)
         self.teacher=None;self.request=None;self.lease.release(force=True)
         self.finish_capture('aborted',reason)
 
@@ -99,9 +104,16 @@ class IndividualWorker:
         name=payload['profile']
         if name not in ENVIRONMENTS:raise ValueError('Unsupported simulation profile')
         mode=interaction_mode(payload.get('interaction_mode',self.state['interaction_mode']))
-        if name==self.env.profile:self.mode({'interaction_mode':mode});return
-        self.pause('profile_changed');self.lease.claim(payload.get('operator'))
-        self.request={'profile':name,'operator':payload.get('operator'),'variation':self.env.variation_mode,'interaction_mode':mode}
+        view=view_preparation(payload)
+        if name==self.env.profile:
+            self.mode({'interaction_mode':mode})
+            if view is not None:
+                self.pause('view_preparation');self.state.update(view_preparation_id=view,view_preparation_owner=payload.get('operator'))
+            return
+        self.pause('profile_changed')
+        if view is None:self.lease.claim(payload.get('operator'))
+        self.state.update(view_preparation_id=view,view_preparation_owner=payload.get('operator') if view is not None else None)
+        self.request={'profile':name,'operator':payload.get('operator'),'variation':self.env.variation_mode,'interaction_mode':mode,'view_id':view}
         self.state['requested_profile']=name
 
     def mode(self,payload):
@@ -120,7 +132,9 @@ class IndividualWorker:
             preview=self.preview(replacement)
             with self.guard:
                 self.lease.expire()
-                accepted=self.request is request and self.lease.owner==request['operator']
+                owner_ok=(self.lease.owner==request['operator'] if request.get('view_id') is None else
+                          self.lease.owner is None and self.state['view_preparation_id']==request['view_id'])
+                accepted=self.request is request and owner_ok
                 if accepted:
                     previous=self.env;self.env=replacement;self.request=None;self.last_capture_id=None
                     self.world_id=uuid.uuid4().hex;self.timeline_id=uuid.uuid4().hex

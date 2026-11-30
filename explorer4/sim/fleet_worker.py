@@ -11,7 +11,7 @@ import cv2
 from mujoco.studio import viewer_protocol
 from . import studio_viewer as launch_web
 from .fleet import FleetWorld
-from .ownership import OperatorLease
+from .ownership import OperatorLease,view_preparation,require_claim
 from .room import scene_catalog
 from .studio import TaskCamera
 from .interaction import BOUNDED,PLAYGROUND,selected as interaction_mode
@@ -30,7 +30,7 @@ class FleetWorker:
         self.state={'paused':True,'error':None,'rgb':None,'selected':'so101','snapshot_available':False,
                     'frames':0,'mode':'manual','controller':'manual','last_target':0.,'requested_scene':None,
                     'recording':False,'recording_frames':0,'finalizing':False,'shared_episode':None,
-                    'interaction_mode':BOUNDED,'held_input':False,'saved_groups':[]}
+                    'interaction_mode':BOUNDED,'held_input':False,'saved_groups':[],'view_preparation_id':None,'view_preparation_owner':None}
         self.saved=None;self.manual=None;self.scene='workshop';self.last_render=0.;self.scene_request=None
         self.input=InputEpoch();self.capture=None;self.pending_save=None;self.saving=[];self.seed=0
         self.hold_targets={name:view.env.neutral_action() for name,view in self.world.views.items()}
@@ -42,7 +42,7 @@ class FleetWorker:
 
     def pause(self,reason='operator_stop'):
         self.hold(reason);self.finish_capture(reason)
-        self.state.update(paused=True,stop_reason=reason,requested_scene=None)
+        self.state.update(paused=True,stop_reason=reason,requested_scene=None,view_preparation_id=None,view_preparation_owner=None)
         self.scene_request=None;self.lease.release(force=True)
 
     def hold(self,reason):
@@ -80,22 +80,28 @@ class FleetWorker:
         return {'ok':True}
 
     def claim(self,payload):
+        require_claim(payload,self.input.value,self.state['view_preparation_id'],self.state['view_preparation_owner'])
         if self.lease.expire():self.pause('operator_heartbeat_expired')
         previous=self.lease.owner;self.lease.claim(payload.get('operator'))
         if previous!=self.lease.owner:self.finish_capture('control_owner_changed');self.hold('fresh_owner')
+        self.state.update(view_preparation_id=None,view_preparation_owner=None)
     def heartbeat(self,payload):pass
     def stop(self,payload):self.pause()
 
     def release(self,payload):
-        if self.lease.owner==payload.get('operator'):self.pause()
+        if payload.get('operator') in (self.lease.owner,self.state['view_preparation_owner']):self.pause()
 
     def select(self,payload):
         name=payload['agent']
         if name not in self.world.views:raise ValueError('Unknown robot')
+        view=view_preparation(payload)
+        if view is not None and self.capture is not None:raise ValueError('Finish the current recording before preparing another view')
         mode=interaction_mode(payload.get('interaction_mode',self.state['interaction_mode']))
         if mode!=self.state['interaction_mode']:self.mode({'interaction_mode':mode})
         self.hold('selected_robot_changed');self.state['paused']=self.capture is None
         self.world.assign_operator(name);self.state['selected']=name
+        if view is not None:
+            self.state.update(paused=True,view_preparation_id=view,view_preparation_owner=payload.get('operator'));self.lease.release(payload.get('operator'))
 
     def target(self,payload):
         name=self.state['selected']
