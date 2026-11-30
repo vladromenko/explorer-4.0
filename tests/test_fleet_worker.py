@@ -213,3 +213,22 @@ def test_shared_release_retains_other_agents_and_inactive_joint_goals(worker):
     assert worker.hold_targets['tank']==[0.,0.]
     assert worker.world.views['so101'].env.pending[:2].tolist()==[5.,7.]
     assert worker.state['active_channels'] is None and not worker.state['held_input']
+
+
+@pytest.mark.parametrize('was_held',[False,True])
+def test_robot_selection_keeps_other_arm_goals_and_initializes_only_the_selected_robot(worker,was_held):
+    for view in worker.world.views.values():
+        env=view.env;env.pending=np.array([5.,7,0,0,0,0]);env.from_radians=lambda q:np.asarray(q)
+        env.prepare_action=lambda target:np.asarray(target,dtype=float);env.neutral_action=lambda:[.25,2.,0,0,0,0]
+    worker.world.views['tank'].env.pending=np.array([.1,.2])
+    worker.world.views['tank'].env.neutral_action=lambda:[0.,0.]
+    def stop():
+        worker.world.operator=None
+        for view in worker.world.views.values():view.env.pending=np.asarray(view.env.neutral_action())
+    worker.world.stop.side_effect=stop
+    worker.state.update(selected='so101',active_channels=[0] if was_held else None,held_input=was_held)
+    command(worker,'select',agent='rosmaster')
+    assert worker.hold_targets['so101'][:2]==([.25,7.] if was_held else [5.,7.])
+    assert worker.hold_targets['rosmaster'][:2]==[.25,2.]
+    assert worker.hold_targets['tank']==[0.,0.]
+    assert worker.lease.owner=='first-operator' and not worker.state['held_input']

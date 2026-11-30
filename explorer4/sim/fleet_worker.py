@@ -48,9 +48,11 @@ class FleetWorker:
         self.scene_request=None;self.lease.release(force=True)
 
     def hold(self,reason):
-        channels=self.state.get('active_channels') if reason in {'input_released','input_expired','selected_robot_changed'} else None
+        scoped=reason in {'input_released','input_expired','selected_robot_changed'}
+        channels=self.state.get('active_channels') if scoped else None
+        if reason=='selected_robot_changed' and not self.state['held_input']:channels=[]
         targets=({name:released_target(view.env,channels if name==self.state['selected'] else [])
-                  for name,view in self.world.views.items()} if channels is not None else None)
+                  for name,view in self.world.views.items()} if scoped else None)
         self.input.reset();self.manual=None;self.world.stop()
         if targets is not None:
             for name,target in targets.items():
@@ -100,13 +102,16 @@ class FleetWorker:
         if payload.get('operator') in (self.lease.owner,self.state['view_preparation_owner']):self.pause()
 
     def select(self,payload):
-        name=payload['agent']
+        name=payload['agent'];previous=self.state['selected']
         if name not in self.world.views:raise ValueError('Unknown robot')
         view=view_preparation(payload)
         if view is not None and self.capture is not None:raise ValueError('Finish the current recording before preparing another view')
         mode=interaction_mode(payload.get('interaction_mode',self.state['interaction_mode']))
         if mode!=self.state['interaction_mode']:self.mode({'interaction_mode':mode})
         self.hold('selected_robot_changed');self.state['paused']=self.capture is None
+        if name!=previous:
+            env=self.world.views[name].env;target=env.neutral_action();env.pending=env.prepare_action(target)
+            env.filtered=env.pending.copy();self.hold_targets[name]=target
         self.world.assign_operator(name);self.state['selected']=name
         if view is not None:
             self.state.update(paused=True,view_preparation_id=view,view_preparation_owner=payload.get('operator'));self.lease.release(payload.get('operator'))
