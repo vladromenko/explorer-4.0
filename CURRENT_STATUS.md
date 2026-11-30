@@ -1,3 +1,7 @@
+## 30 November — native ROSMASTER command startup
+
+The existing Operator now prepares and warms its HTTP command channel before native `/session`, rechecks fresh neutral input and STOP generation, then transfers that same client to its existing command loop. The previous cold constructor ran only after native arming. Actual root evidence had zero commands, three connection timeouts and fresh browser packets; this patch does not attribute unrelated sensor or SO101 failures to that boundary. All command/input/watchdog limits and native motor mechanisms remain unchanged. The cold-channel and authority regressions failed before the fix;38 affected software checks pass. The source is not installed by this commit and physical base/release/STOP acceptance remains required. See `docs/evidence/homebrain-rosmaster-warm-channel.json`.
+
 # Explorer 4.0 current status
 
 ## 30 November 2026 checkpoint: deployed SIM sensor MCAP and RViz replay

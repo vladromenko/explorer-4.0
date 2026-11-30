@@ -1,5 +1,6 @@
 """Explorer manual operator channel; UI presence never auto-enables a robot."""
 import asyncio
+from contextlib import nullcontext
 import json
 import subprocess
 from pathlib import Path
@@ -39,14 +40,14 @@ def enabled():
     return path.exists()
 
 
-def request(path,value=None,timeout=2):
+def request(path,value=None,timeout=2,*,client=None):
     if value is not None and path!='/stop':
         from .local_work import require_motion_mode
         require_motion_mode('rosmaster')
     if path in {'/acquire','/session','/command'} and not enabled():raise PermissionError('Ручное управление ROSMASTER ещё не разрешено')
     # Revoking permission must not prevent a final emergency STOP.
     factory=_connection if path=='/stop' else connection
-    with factory(timeout) as client:
+    with (nullcontext(client) if client is not None else factory(timeout)) as client:
         result=client.get(path) if value is None else client.post(path,json=value)
         if not result.is_success:
             raise RuntimeError(result.json().get('detail','ROSMASTER request failed'))
@@ -82,47 +83,65 @@ class Operator:
         self.mirror=False;self.done=threading.Event();self.operation=threading.Lock()
         self.leader_count=0;self.leader_owner=None;self.leader_error=None
         self.direct=None;self.source=None;self.mirror_ref=None;self.arm_mode=None
-        self.activity=None
+        self.activity=None;self.command_client=None
         self.thread=threading.Thread(target=self.run,daemon=True);self.thread.start()
 
     def input(self,owner,value):
         with self.lock:self.inputs[owner]=(time.monotonic(),value)
 
+    def enable_input(self,owner,expected_generation):
+        with self.lock:
+            if expected_generation is not None and expected_generation!=self.generation:
+                raise PermissionError('Запуск отменён последним STOP')
+            if self.lease:
+                if self.owner==owner:return 'already'
+                raise RuntimeError('Управление уже включено в другой вкладке или на другом устройстве. Нажмите STOP и включите здесь')
+            stamp,intent=self.inputs.get(owner,(0,ZERO))
+            if time.monotonic()-stamp>.3:raise RuntimeError('Вернитесь в активную вкладку управления')
+            if any(intent['drive']+intent['arm']+[intent['pitch'],intent['roll'],intent['grip']]):
+                raise RuntimeError('Отпустите клавиши и джойстик перед включением')
+            return self.generation
+
+    def prepared_command(self,generation,current):
+        with self.lock:
+            pending=self.command_client
+            if pending is None or pending[0]!=generation:return current
+            self.command_client=None
+        if current is not None and current is not pending[1]:current.close()
+        return pending[1]
+
     def enable(self,owner,profile,arm_mode,observing,source='human',*,expected_generation=None):
         if not enabled():raise PermissionError('Ручное управление ROSMASTER ещё не разрешено')
         with self.operation:
-            with self.lock:
-                if expected_generation is not None and expected_generation!=self.generation:
-                    raise PermissionError('Запуск отменён последним STOP')
-                if self.lease:
-                    if self.owner==owner:return 'already'
-                    raise RuntimeError('Управление уже включено в другой вкладке или на другом устройстве. Нажмите STOP и включите здесь')
-                stamp,intent=self.inputs.get(owner,(0,ZERO))
-                if time.monotonic()-stamp>.3:raise RuntimeError('Вернитесь в активную вкладку управления')
-                if any(intent['drive']+intent['arm']+[intent['pitch'],intent['roll'],intent['grip']]):
-                    raise RuntimeError('Отпустите клавиши и джойстик перед включением')
-                generation=self.generation
+            generation=self.enable_input(owner,expected_generation)
+            if generation=='already':return 'already'
             from .resources import ResourceLease
             activity=ResourceLease('physical-activity',shared=True)
-            activity.__enter__()
+            activity.__enter__();client=None
             try:
-                response=request('/session',{'profile':profile,'arm_mode':arm_mode,'observing':observing,'source':source})
+                client=connection();client.get('/health').raise_for_status()
+                self.enable_input(owner,generation)
+                response=request('/session',{'profile':profile,'arm_mode':arm_mode,'observing':observing,'source':source},client=client)
                 if not isinstance(response.get('lease'),str) or not response['lease']:raise ValueError('Агент не вернул идентификатор сессии')
+                with self.lock:
+                    if generation!=self.generation:
+                        request('/stop',{})
+                        raise RuntimeError('STOP во время включения')
+                    client.timeout=httpx.Timeout(self.COMMAND_TIMEOUT_S)
+                    self.command_client=(generation,client);client=None
+                    self.activity=activity
+                    self.owner=owner;self.lease=response['lease'];self.sequence=0;self.error=None;self.direct=None;self.source=None;self.arm_mode=arm_mode
+                    self.status={'profile':profile,'armed':True,'source':source}
             except BaseException:
                 activity.__exit__(None,None,None)
                 raise
-            with self.lock:
-                if generation!=self.generation:
-                    try:request('/stop',{})
-                    finally:activity.__exit__(None,None,None)
-                    raise RuntimeError('STOP во время включения')
-                self.activity=activity
-                self.owner=owner;self.lease=response['lease'];self.sequence=0;self.error=None;self.direct=None;self.source=None;self.arm_mode=arm_mode
-                self.status={'profile':profile,'armed':True,'source':source}
+            finally:
+                if client is not None:client.close()
 
     def stop(self,reason='STOP'):
         with self.lock:
             activity=self.activity;self.activity=None
+            pending=self.command_client;self.command_client=None
             stamp,_=self.inputs.get(self.owner,(0,ZERO))
             if self.lease is not None:
                 self.record({'reason':reason,'source':'homebrain','browser_age_s':round(time.monotonic()-stamp,3) if stamp else None,
@@ -133,6 +152,7 @@ class Operator:
         except (OSError,ValueError,httpx.HTTPError,RuntimeError) as exc:
             self.error=reason+'; подтверждение STOP не получено: '+str(exc)
         finally:
+            if pending is not None:pending[1].close()
             if activity:activity.__exit__(None,None,None)
 
     def release_activity(self):
@@ -277,6 +297,7 @@ class Operator:
             if age>self.BROWSER_LOST_S:
                 self.stop(f'Нет heartbeat активной вкладки ({age:.2f} с)');continue
             try:
+                client=self.prepared_command(generation,client)
                 if client is None:client=connection(self.COMMAND_TIMEOUT_S)
                 sent=time.monotonic()
                 response=client.post('/command',json=packet)
@@ -306,6 +327,8 @@ class Operator:
                 else:done=False
             if done:self.record({'reason':self.error,'source':'agent-status',**stats})
         if client is not None:client.close()
+        pending=self.command_client;self.command_client=None
+        if pending is not None:pending[1].close()
 
 
 operator=Operator()

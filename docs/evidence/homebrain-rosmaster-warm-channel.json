@@ -1,0 +1,33 @@
+{
+  "schema": "homebrain.native-command-startup.v1",
+  "status": "SOFTWARE_VERIFIED_PHYSICAL_RETEST_REQUIRED",
+  "scope": "Existing native ROSMASTER Operator transport only; no installed files, robot commands, timers, movement bounds, drivers or hardware ownership semantics changed by this patch.",
+  "observed_boundary": {
+    "source": "Root actual deployed common Projects ROSMASTER Dock enable and native operator journal at1796061417.8317",
+    "successful_commands": 0,
+    "connect_timeouts": 3,
+    "maximum_browser_gap_s": 0.0265,
+    "browser_age_s": 0.021,
+    "native_stop_reason": "Operator heartbeat expired",
+    "conclusion": "Focused browser input was fresh while the newly created native HTTP command channel failed to connect before the unchanged watchdog."
+  },
+  "change": [
+    "Prepare and GET-prime one existing HTTPX client before issuing native /session.",
+    "After passive warmup, recheck current STOP generation and fresh neutral browser input.",
+    "Issue /session using the same client and transfer it, generation-tagged, to the existing command thread at its unchanged command timeout.",
+    "Close unused/rejected/cancelled transports and preserve compute/activity lease cleanup."
+  ],
+  "unchanged_limits": {
+    "command_timeout_s": 0.25,
+    "command_lost_s": 0.8,
+    "input_hold_s": 0.25,
+    "browser_lost_s": 3.0
+  },
+  "validation": {
+    "before": "5 failed,1 passed in cold-channel/authority fixtures",
+    "after": "38 passed across warm-command, existing operator and charging contracts",
+    "fixture_transport": "HTTPX MockTransport; outbound sockets prohibited;0.5s connection construction versus0.4s synthetic native watchdog",
+    "physical_acceptance": false
+  },
+  "remaining": "Root must install a preserved idle overlay and retest real native base movement/release/STOP; software fixtures are not motor proof."
+}

@@ -14,6 +14,7 @@ class Agent:
         self.packets.append(json)
         if self.reject:return httpx.Response(409,json={'detail':self.reject})
         return httpx.Response(200,json={'armed':True,'reason':None})
+    def get(self,path):return httpx.Response(200,json={},request=httpx.Request('GET','http://fixture'+path))
     def close(self):pass
 
 
@@ -23,7 +24,7 @@ def op(monkeypatch,tmp_path):
     monkeypatch.setattr(rc,'DATA',tmp_path)
     monkeypatch.setattr('explorer4.local_work.hardware_allowed',lambda *_:True)
     monkeypatch.setattr(rc,'connection',lambda timeout=2:agent)
-    def request(path,value=None,timeout=2):
+    def request(path,value=None,timeout=2,*,client=None):
         if path=='/stop':agent.stops+=1
         return {}
     monkeypatch.setattr(rc,'request',request)
@@ -84,7 +85,7 @@ def test_compute_gate_precedes_robot_session_and_stop_releases_it(op,monkeypatch
     monkeypatch.setattr(resources,'DATA',tmp_path)
     monkeypatch.setattr(rc,'enabled',lambda:True)
     calls=[]
-    def request(path,value=None,timeout=2):
+    def request(path,value=None,timeout=2,*,client=None):
         calls.append(path);return {'lease':'fixture'}
     monkeypatch.setattr(rc,'request',request)
     op.input('browser',rc.ZERO.copy())
