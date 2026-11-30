@@ -3,6 +3,7 @@ import json
 import sys
 import time
 import fcntl
+import itertools
 from pathlib import Path
 import cv2
 from explorer4.paths import DATA
@@ -17,11 +18,17 @@ def ingest(root,review=None):
     with (root/'.native-import.lock').open('a') as lock:
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError as error:raise ValueError('This capture already has a native importer') from error
+        if (root/'group.json').is_file():
+            from .recovery import group
+            return group(root,review)
         return import_locked(root,review)
 
 
 def import_locked(root,review):
     meta=json.loads((root/'manifest.json').read_text())
+    if isinstance(review,dict) and review.get('recovery_schema'):
+        from .recovery import metadata,capture
+        meta=capture(root,metadata(root),review)
     if meta['domain']!='sim' or meta['frames']<1:
         raise ValueError('Empty or invalid simulation capture')
     if meta.get('capture_state')=='incomplete':raise ValueError('Interrupted capture retained; explicitly reconcile its boundary before native import')
@@ -63,9 +70,11 @@ def write_native(root,meta):
 
 def add_samples(root,meta,writer):
     from .capture_storage import finalization
+    from .recovery import window
+    stop=window(meta)
     checked=0.
     with (root/'samples.jsonl').open() as stream:
-        for line in stream:
+        for line in itertools.islice(stream,stop):
             if time.monotonic()-checked>.5:
                 finalization(meta);checked=time.monotonic()
             sample=json.loads(line);filename=(root/sample.pop('image_path')).resolve()

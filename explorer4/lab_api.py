@@ -122,7 +122,7 @@ def public_sample(sample):
     return visible
 
 
-def install(app, control, session):
+def install(app, control, session, jobs=None):
     from .lab_local import LocalBoundary
     app.add_middleware(LocalBoundary)
     bridge = Bridge(control, session)
@@ -155,6 +155,9 @@ def install(app, control, session):
     async def control_socket(websocket: WebSocket):
         await bridge.control_socket(websocket)
     install_additions(app)
+    if jobs is not None:
+        from .sim.recovery_api import install as install_recovery
+        install_recovery(app,jobs)
     return bridge
 
 

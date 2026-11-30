@@ -66,7 +66,7 @@ def physical_so_snapshot():
 recording_pages.install_physical(physical_so_snapshot)
 live_preview=LivePreview(session,stop_requested=lambda:Server.instance.should_exit)
 from .lab_api import install as install_lab
-lab_bridge=install_lab(app,control,session)
+lab_bridge=install_lab(app,control,session,jobs=jobs)
 ROBOT_NAMES={'so101':'SO-101','tank':'Tank','rosmaster':'ROSMASTER'}
 DEVICE_PATHS={'leader':'/dev/so101-leader','follower':'/dev/so101-follower',
               'wrist':'/dev/v4l/by-id/usb-HD_USB_Camera_HD_USB_Camera-video-index0'}
