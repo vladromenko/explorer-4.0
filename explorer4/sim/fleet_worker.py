@@ -205,7 +205,7 @@ class FleetWorker:
         return self.preview(world,selected)
 
     def reset(self,payload):
-        self.pause();self.lease.claim(payload.get('operator'))
+        self.pause('scene_reset');self.lease.claim(payload.get('operator'))
         self.world.reset(int(payload.get('seed',0)),payload.get('agent'))
         self.hold('scene_reset')
         self.timeline_id=uuid.uuid4().hex;self.seed=int(payload.get('seed',0))
@@ -217,7 +217,7 @@ class FleetWorker:
 
     def restore(self,payload):
         if self.saved is None:raise ValueError('Save a snapshot first')
-        self.pause();self.world.restore(self.saved);self.world.stop()
+        self.pause('snapshot_restored');self.world.restore(self.saved);self.world.stop()
         self.hold('snapshot_restored')
         self.timeline_id=uuid.uuid4().hex
         self.state['selected']=self.saved['lease_state']['selected']

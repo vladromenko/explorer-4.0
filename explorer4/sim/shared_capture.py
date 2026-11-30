@@ -65,7 +65,7 @@ class SharedCapture:
         self.last_time=stamp
 
     def finish(self,reason):
-        self.meta['end_world_time_ns']=round(float(self.world.data.time)*1e9)
+        self.meta.update(end_world_time_ns=round(float(self.world.data.time)*1e9),termination_reason=reason)
         for name,capture in self.captures.items():
             capture.meta.update(end_world_time_ns=self.meta['end_world_time_ns'],
                 native_task_observation=self.world.views[name].result[4] if self.world.views[name].result else None)

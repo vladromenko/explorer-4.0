@@ -232,3 +232,20 @@ def test_robot_selection_keeps_other_arm_goals_and_initializes_only_the_selected
     assert worker.hold_targets['rosmaster'][:2]==[.25,2.]
     assert worker.hold_targets['tank']==[0.,0.]
     assert worker.lease.owner=='first-operator' and not worker.state['held_input']
+
+
+@pytest.mark.parametrize('action,reason',[('reset','scene_reset'),('restore','snapshot_restored')])
+def test_reset_restore_close_capture_before_clock_reversal_with_the_actual_reason(worker,action,reason):
+    command(worker,'snapshot');old_timeline=worker.timeline_id;worker.world.data.time=1.5
+    capture=recording(worker);closed=[]
+    capture.finish.side_effect=lambda why:closed.append((why,worker.timeline_id,worker.world.data.time))
+    worker.world.reset=Mock(side_effect=lambda *_:setattr(worker.world.data,'time',0.))
+    worker.world.restore.side_effect=lambda *_:setattr(worker.world.data,'time',0.)
+    worker.manual={'so101':[1,2,3,4,5,6]};old_epoch=worker.input.value
+    command(worker,action)
+    assert closed==[(reason,old_timeline,1.5)]
+    assert worker.capture is None and worker.pending_save is capture
+    assert worker.timeline_id!=old_timeline and worker.world.data.time==0.
+    assert worker.state['paused'] and not worker.state['held_input'] and worker.manual is None
+    assert worker.input.value!=old_epoch
+    assert worker.lease.owner==('first-operator' if action=='reset' else None)

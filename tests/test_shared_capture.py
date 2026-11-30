@@ -72,6 +72,7 @@ def test_group_is_authoritative_only_after_every_existing_native_export_validate
     assert len(calls)==3 and result['state']=='saved' and len(result['native_episodes'])==3
     assert result['training_eligible'] is False and result['task_outcome']=='unknown'
     assert result['recording_actor']=='codex_agent' and result['capture_class']=='TECHNICAL'
+    assert result['termination_reason']=='technical_check_finished'
     assert (tmp_path/'datasets/sim/groups'/(group.ident+'.json')).is_file()
 
 
@@ -80,9 +81,11 @@ def test_partial_native_save_retains_the_saved_ids_and_can_resume_with_the_same_
     with pytest.raises(OSError):group.export()
     retained=json.loads((group.root/'group.json').read_text())
     assert retained['state']=='native_save_incomplete' and list(retained['native_episodes'])==['so101']
+    assert retained['termination_reason']=='operator_heartbeat_expired'
     assert not (tmp_path/'datasets/sim/groups'/(group.ident+'.json')).exists()
     saved=retained['native_episodes']['so101'];native_exports(monkeypatch,group)
-    assert group.export()['native_episodes']['so101']==saved
+    result=group.export();assert result['native_episodes']['so101']==saved
+    assert result['termination_reason']=='operator_heartbeat_expired'
 
 
 def test_mismatched_partial_camera_counts_are_retained_instead_of_reported_as_complete(group,monkeypatch):
