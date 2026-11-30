@@ -34,7 +34,7 @@ class Observer:
         self.clock=node.create_publisher(Clock,'/clock',QoSProfile(depth=1,reliability=ReliabilityPolicy.RELIABLE))
         self.status=node.create_publisher(String,'/homebrain_sim/status',1)
         self.last_state=None;self.last_subscribers=-1;self.last_packet=None;self.last_packet_time=None;self.state_subscribers={}
-        self.native_recording=None
+        self.native_recording=None;self.last_state_sent=0.
 
     def emit(self,robot,key,value):
         if robot not in ('so101','rosmaster','tank') or key not in KEYS:raise ValueError('Only virtual observation topics are allowed')
@@ -51,14 +51,15 @@ class Observer:
             for key in ['ground_truth/joint_states']+(['ground_truth/odometry'] if robot!='so101' else [])+(['imu'] if row['imu'] else [])]
         states={topic:self.node.count_subscribers(topic) for topic in topics}
         joined=any(count>self.state_subscribers.get(topic,-1) for topic,count in states.items())
-        if stamp!=self.last_state or subscribers>self.last_subscribers or joined:
+        now=time.monotonic()
+        if stamp!=self.last_state or subscribers>self.last_subscribers or joined or now-self.last_state_sent>=1.:
             transforms=[]
             for robot,row in value['robots'].items():
                 transforms.extend(messages.transforms(self.root,robot,row,stamp))
                 self.emit(robot,'ground_truth/joint_states',messages.joint_state(self.root,robot,row,stamp))
                 if robot!='so101':self.emit(robot,'ground_truth/odometry',messages.odometry(self.root,robot,row,stamp))
                 if row['imu']:self.emit(robot,'imu',messages.imu(self.root,robot,row,stamp))
-            self.tf.sendTransform(transforms);self.last_state=stamp
+            self.tf.sendTransform(transforms);self.last_state=stamp;self.last_state_sent=now
         self.last_subscribers=subscribers;self.state_subscribers=states
 
     def packet(self):
@@ -87,7 +88,7 @@ class Observer:
             'source_error':self.source.error,'updated_at':time.time(),'use_sim_time':bool(self.node.get_parameter('use_sim_time').value),'physical_actuators':[],
             'native_recording':self.native_recording,
             'training_eligible':False,'ground_truth_pose_scope':'operator diagnostics, excluded from policy observations',
-            'diagnostic_camera_max_wall_hz':2,'published':self.counts}
+            'diagnostic_camera_max_wall_hz':2,'paused_state_heartbeat_wall_hz':1,'published':self.counts}
         text=status_file(value);self.status.publish(String(data=text))
         return value
 

@@ -45,12 +45,13 @@ def test_observer_cannot_publish_actuator_topics(robot,key):
 def paused_observer(monkeypatch):
     clock=SimpleNamespace(clock=SimpleNamespace(sec=0,nanosec=0))
     monkeypatch.setitem(sys.modules,'rosgraph_msgs.msg',SimpleNamespace(Clock=lambda:clock))
-    for name in ('transforms','joint_state','odometry','imu'):
-        monkeypatch.setattr('explorer4.sim.ros_messages.'+name,lambda *_:[])
+    monkeypatch.setattr('explorer4.sim.ros_messages.transforms',lambda *_:[])
+    for name in ('joint_state','odometry','imu'):
+        monkeypatch.setattr('explorer4.sim.ros_messages.'+name,lambda *args:SimpleNamespace(source_ns=args[-1]))
     counts={'/tf':1};value=Observer.__new__(Observer)
     value.node=Mock();value.node.count_subscribers.side_effect=lambda topic:counts.get(topic,0)
     value.clock=Mock();value.tf=Mock();value.emit=Mock();value.root='test'
-    value.source=SimpleNamespace(kind='individual');value.last_state=None;value.last_subscribers=-1;value.state_subscribers={}
+    value.source=SimpleNamespace(kind='individual');value.last_state=None;value.last_subscribers=-1;value.state_subscribers={};value.last_state_sent=0.
     snapshot={'simulation_time_ns':0,'robots':{'rosmaster':{'imu':{'source':'fixture'}}},'native_recording':{'active':False}}
     return value,counts,snapshot
 
@@ -68,3 +69,14 @@ def test_paused_unchanged_subscribers_do_not_continuously_republish_state(monkey
     value.state(snapshot);value.state(snapshot)
     value.emit.assert_not_called();value.tf.sendTransform.assert_not_called()
     assert value.clock.publish.call_count==3
+
+
+def test_paused_state_heartbeat_covers_discovery_race_without_advancing_source_time(monkeypatch):
+    now=[5.];monkeypatch.setattr('explorer4.sim.ros_observer.time.monotonic',lambda:now[0])
+    value,counts,snapshot=paused_observer(monkeypatch);value.state(snapshot);value.emit.reset_mock();value.tf.reset_mock()
+    now[0]+=1.;value.state(snapshot)
+    assert {row.args[1] for row in value.emit.call_args_list}=={'ground_truth/joint_states','ground_truth/odometry','imu'}
+    assert all(row.args[-1].source_ns==0 for row in value.emit.call_args_list)
+    value.tf.sendTransform.assert_called_once();assert value.last_state==0
+    value.emit.reset_mock();value.tf.reset_mock();value.state(snapshot)
+    value.emit.assert_not_called();value.tf.sendTransform.assert_not_called()
