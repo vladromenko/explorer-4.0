@@ -1,0 +1,29 @@
+{
+  "target": "STM32F407VET6 / CortexM4F",
+  "flash_origin": "0x08000000",
+  "flash_bytes": 524288,
+  "sram_origin": "0x20000000",
+  "sram_bytes": 131072,
+  "ccm_origin": "0x10000000",
+  "ccm_bytes": 65536,
+  "factory_compiler": "ARMCC5.06 update6 build750",
+  "gnu_compiler": "Ubuntu GNU13.2.1 / privately extracted ARM64 packages",
+  "changes_required_for_gnu": [
+    "Supplied GCC startup replaces ARMASM startup",
+    "Supplied GCC FreeRTOS ARM_CM4F port replaces RVDS port",
+    "GNU linker uses same flash/SRAM ranges; CubeMX minimumheap0x200/minimumstack0x600",
+    "Vendor ARMCC-only semihosting guard accepts GCC; newlib hooks retain vendor RTT stdout/stdin",
+    "Native Core syscalls/sysmem files linked for newlib"
+  ],
+  "unchanged_source_configuration": [
+    "GPIO pins",
+    "peripheral timers",
+    "RTOS priorities and config",
+    "motor type/gains/ranges/calibration"
+  ],
+  "qualification": "BUILD_ONLY: compiler and runtime port differ from vendor factory. Not hardware-qualified, not bit-identical to factory ARMCC binary. No UART/GPIO/flash commands in build script.",
+  "usage": [
+    "python build.py --source-zip SOURCE.zip --toolchain PRIVATE_ROOT --output PRIVATE_BUILD",
+    "python build.py --source-zip SOURCE.zip --toolchain PRIVATE_ROOT --output PRIVATE_BUILD --apply-fix"
+  ]
+}

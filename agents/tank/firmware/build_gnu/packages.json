@@ -1,0 +1,16 @@
+{
+  "origin": "Ubuntu noble ports.universe (existing apt metadata, no system upgrades)",
+  "packages_sha256": {
+    "binutils-arm-none-eabi_2.42-1ubuntu1+23_arm64.deb": "4a8b8693e9845abc4e0a5fd13c6562b2f37f247b26d885ef68999b92b51f3f22",
+    "gcc-arm-none-eabi_15%3a13.2.rel1-2_arm64.deb": "720304cac5a4b2ae3f895537569d08ed5ad3600de31b474feb10c1868feecd48",
+    "libnewlib-arm-none-eabi_4.4.0.20231231-2_all.deb": "9af508599193d07c9460897d01a36af46a2707765bd6941e27c6d0747859b0eb",
+    "libnewlib-dev_4.4.0.20231231-2_all.deb": "f945b12c3abc844e76eebc28cf7d99e9aefd7caec39583116ef29556b3c52414"
+  },
+  "extract_command": [
+    "dpkg-deb",
+    "-x",
+    "PACKAGE.deb",
+    "PRIVATE_TOOLCHAIN_ROOT"
+  ],
+  "global_install_required": false
+}
