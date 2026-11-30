@@ -21,7 +21,7 @@ class Env:
 
 
 class Capture:
-    def __init__(self,env,seed,source):
+    def __init__(self,env,seed,source,**kwargs):
         self.ident='capture-fixture';self.count=0;self.meta={'profile':env.profile,'command_source':source}
         self.finish=Mock(return_value=None)
 
@@ -31,6 +31,7 @@ def worker(monkeypatch):
     monkeypatch.setattr(module,'make',lambda name,**kwargs:Env(name,**kwargs))
     monkeypatch.setattr(module.launch_web,'launch',Mock(return_value=Mock()))
     monkeypatch.setattr(module,'SimCapture',Capture)
+    monkeypatch.setattr(module,'prepare_storage',lambda:(None,{}))
     monkeypatch.setattr(module.IndividualWorker,'preview',Mock(return_value='jpeg'))
     value=module.IndividualWorker(8036);value.clock=[0.]
     value.lease=OperatorLease(clock=lambda:value.clock[0]);value.save=Mock();value.preview=Mock(return_value='jpeg')
@@ -70,6 +71,14 @@ def test_neutral_latches_the_measured_pose_and_clears_the_obsolete_filtered_targ
     assert worker.state['target'][0]==.25 and worker.env.pending[0]==.25 and worker.env.filtered[0]==.25
     worker.env.q[0]=.3;command(worker,'heartbeat')
     assert worker.state['target'][0]==.25
+
+
+def test_duplicate_release_invalidates_old_input_without_chasing_measurement_noise(worker):
+    command(worker,'target',target=[5,0,0,0,0,0]);worker.env.q[0]=.25
+    command(worker,'neutral');epoch=worker.input.value
+    worker.env.q[0]=.3;command(worker,'neutral')
+    assert worker.state['target'][0]==.25 and worker.env.pending[0]==.25 and worker.env.filtered[0]==.25
+    assert worker.input.value!=epoch and worker.state['input_receipt']['target_changed'] is False
 
 
 def test_released_old_epoch_and_reordered_inputs_cannot_reapply_an_obsolete_target(worker):
@@ -118,3 +127,30 @@ def test_completed_old_export_keeps_its_identity_without_rebinding_the_new_view(
     module.IndividualWorker.save(worker,pending,tmp_path)
     assert worker.state['episode']=='new-native-episode'
     assert worker.state['saved_episodes'][-1]['world_id']=='old-world'
+
+
+def test_playground_keeps_the_original_physics_running_after_task_termination(worker):
+    command(worker,'mode',interaction_mode='playground_v1')
+    worker.env.step.return_value=({},0.,False,True,{'outcome':'failure','termination_reason':'task_deadline'})
+    command(worker,'target',target=[1,0,0,0,0,0])
+    for _ in range(3):worker.advance()
+    assert worker.state['frames']==3 and not worker.state['paused'] and worker.state['outcome'] is None
+    assert worker.state['native_task_observation']['reason']=='task_deadline'
+    assert worker.env.step.call_count==3
+
+
+def test_original_bounded_behavior_still_stops_at_the_native_task_boundary(worker):
+    worker.env.step.return_value=({},0.,False,True,{'outcome':'failure','termination_reason':'task_deadline'})
+    command(worker,'target',target=[1,0,0,0,0,0]);worker.advance()
+    assert worker.state['paused'] and worker.state['outcome']=='failure'
+    assert worker.state['interaction_mode']=='bounded_task_v1'
+
+
+def test_changing_mode_is_a_recording_boundary_and_invalid_mode_preserves_the_capture(worker):
+    command(worker,'record',actor='codex_agent');pending=worker.capture;epoch=worker.input.value
+    with pytest.raises(ValueError):command(worker,'mode',interaction_mode='unversioned_mode')
+    assert worker.capture is pending
+    command(worker,'mode',interaction_mode='playground_v1')
+    assert worker.capture is None and worker.state['paused'] and worker.input.value!=epoch
+    assert pending.finish.call_args.args==('aborted','interaction_mode_changed')
+    assert pending.meta['interaction_mode']=='bounded_task_v1' and pending.meta['training_eligible'] is False

@@ -6,6 +6,7 @@ import hashlib
 import marshal
 import json
 import uuid
+import time
 from pathlib import Path
 import cv2
 from explorer4.paths import DATA
@@ -23,6 +24,7 @@ class SimCapture:
         self.root.mkdir(parents=True)
         self.count=0
         self.finished=False
+        self.storage_checked_at=0.
         self.rows=(self.root/'samples.jsonl').open('w')
         self.meta={'profile':env.profile,'camera':env.camera,'domain':'sim','seed':int(seed),'model':env.manifest,
                    'episode_parameters':env.episode_parameters,'task':getattr(env,'task_text',None),
@@ -37,6 +39,9 @@ class SimCapture:
 
     def add(self,env,action,*,annotations=None):
         if self.finished:raise RuntimeError('Capture already finished')
+        if self.meta.get('storage_receipt') and time.monotonic()-self.storage_checked_at>.5:
+            from .capture_storage import capture
+            capture(self.root,self.meta['storage_receipt']);self.storage_checked_at=time.monotonic()
         timestamp=round(env.elapsed*1e9)+1
         image=env.render()
         filename=f'{self.count:06d}.png'

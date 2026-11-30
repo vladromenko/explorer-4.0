@@ -1,6 +1,7 @@
 """Runs in the existing LeRobot environment; simulation domain is mandatory."""
 import json
 import sys
+import time
 from pathlib import Path
 import cv2
 from explorer4.paths import DATA
@@ -31,23 +32,32 @@ def ingest(root,review=None):
     validate_intent(meta)
     if (root/'imported.json').exists():
         return json.loads((root/'imported.json').read_text())
+    from .capture_storage import finalization
+    finalization(meta)
     writer=EpisodeWriter(meta['profile'],meta['session'],meta['scene'],
                          category='correction' if meta.get('segment_role') in {'bounded_correction','fleet_correction','noise_demonstration'} else 'demonstration',domain='sim',training_label=meta.get('training_label'),task=meta.get('task'))
-    for line in (root/'samples.jsonl').read_text().splitlines():
-        sample=json.loads(line)
-        filename=(root/sample.pop('image_path')).resolve()
-        if filename.parent!=root:
-            raise ValueError('Invalid frame path')
-        bgr=cv2.imread(str(filename))
-        if bgr is None:
-            raise ValueError('Missing simulator image')
-        sample['images']={meta['camera']:{**sample.pop('camera'),'image':cv2.cvtColor(bgr,cv2.COLOR_BGR2RGB)}}
-        writer.add(sample)
+    add_samples(root,meta,writer)
+    finalization(meta)
     ident=writer.finish(meta['outcome'],meta)
     result=validate(ident,domain='sim')
     from explorer4.fleet_config import atomic_write
     atomic_write(root/'imported.json',result)
     return result
+
+
+def add_samples(root,meta,writer):
+    from .capture_storage import finalization
+    checked=0.
+    with (root/'samples.jsonl').open() as stream:
+        for line in stream:
+            if time.monotonic()-checked>.5:
+                finalization(meta);checked=time.monotonic()
+            sample=json.loads(line);filename=(root/sample.pop('image_path')).resolve()
+            if filename.parent!=root:raise ValueError('Invalid frame path')
+            bgr=cv2.imread(str(filename))
+            if bgr is None:raise ValueError('Missing simulator image')
+            sample['images']={meta['camera']:{**sample.pop('camera'),'image':cv2.cvtColor(bgr,cv2.COLOR_BGR2RGB)}}
+            writer.add(sample)
 
 
 if __name__=='__main__':

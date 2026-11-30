@@ -15,6 +15,8 @@ from .ownership import OperatorLease
 from .recording_intent import intent
 from .input_epoch import InputEpoch
 from .isolation import policy as isolation_policy
+from .interaction import BOUNDED,PLAYGROUND,selected as interaction_mode
+from .capture_storage import prepare as prepare_storage
 from .studio import TaskCamera
 from explorer4.paths import ROOT,offline_environment
 from explorer4.profiles import profile as profile_contract
@@ -27,7 +29,8 @@ class IndividualWorker:
         self.state={'paused':True,'error':None,'target':self.env.neutral_action(),'last_input':0.,
             'seed':0,'rgb':None,'frames':0,'outcome':None,'recording':False,'recording_frames':0,
             'finalizing':False,'episode':None,'profile':self.env.profile,'controller':'manual',
-            'requested_profile':None,'limits':self.limits(),'held_input':False,'saved_episodes':[]}
+            'requested_profile':None,'limits':self.limits(),'held_input':False,'saved_episodes':[],
+            'interaction_mode':BOUNDED,'native_task_observation':None}
         self.capture=None;self.teacher=None;self.saving=[];self.last_render=0.;self.request=None;self.input=InputEpoch()
         self.world_id=uuid.uuid4().hex;self.timeline_id=uuid.uuid4().hex;self.last_capture_id=None
         self.state['rgb']=self.preview(self.env);self.last_render=time.monotonic()
@@ -49,7 +52,7 @@ class IndividualWorker:
         name=payload['command'];token=payload.get('operator')
         handlers={'claim':self.claim,'heartbeat':self.heartbeat,'release':self.release,'pause':self.pause_command,
             'profile':self.profile,'demonstrate':self.demonstrate,'record':self.record,'finish':self.finish,
-            'reset':self.reset,'target':self.target,'neutral':self.neutral,'input':self.protected_input}
+            'reset':self.reset,'target':self.target,'neutral':self.neutral,'input':self.protected_input,'mode':self.mode}
         if name not in handlers:raise ValueError('Unknown simulation command')
         if name=='finish' and self.capture is None:return {'ok':True,'paused':self.state['paused']}
         if name not in {'claim','pause','release'}:self.lease.require(token)
@@ -77,7 +80,12 @@ class IndividualWorker:
         self.state.update(target=list(target),held_input=False,last_input=time.monotonic(),
             input_receipt={'reason':reason,'accepted_monotonic_ns':time.monotonic_ns(),'clock':'host_monotonic_ns'})
 
-    def neutral(self,payload):self.hold('input_released')
+    def neutral(self,payload):
+        if self.state['held_input']:self.hold('input_released')
+        else:
+            self.input.reset()
+            self.state['input_receipt']={'reason':'input_already_released','target_changed':False,
+                'accepted_monotonic_ns':time.monotonic_ns(),'clock':'host_monotonic_ns'}
 
     def pause(self,reason):
         self.hold(reason);self.state.update(paused=True,controller='manual',stop_reason=reason,requested_profile=None)
@@ -87,10 +95,18 @@ class IndividualWorker:
     def profile(self,payload):
         name=payload['profile']
         if name not in ENVIRONMENTS:raise ValueError('Unsupported simulation profile')
-        if name==self.env.profile:return
+        mode=interaction_mode(payload.get('interaction_mode',self.state['interaction_mode']))
+        if name==self.env.profile:self.mode({'interaction_mode':mode});return
         self.pause('profile_changed');self.lease.claim(payload.get('operator'))
-        self.request={'profile':name,'operator':payload.get('operator'),'variation':self.env.variation_mode}
+        self.request={'profile':name,'operator':payload.get('operator'),'variation':self.env.variation_mode,'interaction_mode':mode}
         self.state['requested_profile']=name
+
+    def mode(self,payload):
+        mode=interaction_mode(payload.get('interaction_mode'))
+        if mode==self.state['interaction_mode']:return
+        self.finish_capture('aborted','interaction_mode_changed');self.teacher=None
+        self.state.update(interaction_mode=mode,paused=True,outcome=None,controller='manual',native_task_observation=None)
+        self.hold('interaction_mode_changed')
 
     def load_profile(self):
         with self.guard:request=self.request
@@ -105,7 +121,7 @@ class IndividualWorker:
                 if accepted:
                     previous=self.env;self.env=replacement;self.request=None;self.last_capture_id=None
                     self.world_id=uuid.uuid4().hex;self.timeline_id=uuid.uuid4().hex
-                    self.state.update(profile=replacement.profile,requested_profile=None,target=replacement.neutral_action(),
+                    self.state.update(profile=replacement.profile,requested_profile=None,interaction_mode=request['interaction_mode'],target=replacement.neutral_action(),
                         limits=self.limits(),frames=0,rgb=preview,outcome=None,episode=None)
                     self.last_render=time.monotonic();self.handle.set_model(replacement.model,data=replacement.data)
                 elif self.request is request:
@@ -118,6 +134,7 @@ class IndividualWorker:
 
     def demonstrate(self,payload):
         if self.capture is not None or self.state['finalizing']:raise ValueError('Finish recording first')
+        self.state['interaction_mode']=BOUNDED
         self.reset(payload);self.teacher=EXPERTS[self.env.profile](self.env)
         self.state.update(paused=False,controller='scripted_expert',last_input=time.monotonic())
 
@@ -146,25 +163,27 @@ class IndividualWorker:
     def record(self,payload):
         if self.capture is not None or self.state['finalizing']:raise ValueError('Recording is active or saving')
         provenance=intent(payload,self.state['controller'])
-        capture=SimCapture(self.env,self.state['seed'],provenance['command_source'])
+        parent,storage=prepare_storage()
+        capture=SimCapture(self.env,self.state['seed'],provenance['command_source'],spool_parent=parent)
         capture.meta.update(provenance,control_owner=self.lease.owner,simulation_world_id=self.world_id,
-            timeline_id=self.timeline_id,episode_start_simulation_ns=round(self.env.elapsed*1e9))
+            timeline_id=self.timeline_id,storage_receipt=storage,interaction_mode=self.state['interaction_mode'],episode_start_simulation_ns=round(self.env.elapsed*1e9))
         self.capture=capture;self.last_capture_id=capture.ident
         self.state.update(recording=True,recording_frames=0,episode=None,capture_class=provenance['capture_class'],
                           recording_actor=provenance['recording_actor'])
         if self.state['paused']:self.hold('recording_started_neutral');self.state['paused']=False
 
     def finish(self,payload):
-        technical=self.capture is not None and self.capture.meta.get('capture_class')=='TECHNICAL'
+        technical=self.state['interaction_mode']==PLAYGROUND or self.capture is not None and self.capture.meta.get('capture_class')=='TECHNICAL'
         outcome='aborted' if technical else 'success' if self.env.info()['success'] else 'failure'
-        self.finish_capture(outcome,'technical_check_finished' if technical else 'operator_finished')
+        reason='playground_finished' if self.state['interaction_mode']==PLAYGROUND else 'technical_check_finished' if technical else 'operator_finished'
+        self.finish_capture(outcome,reason)
         self.state.update(paused=True,controller='manual');self.teacher=None;self.hold('recording_finished')
 
     def finish_capture(self,outcome,reason):
         if self.capture is None:return
         pending=self.capture;self.capture=None
         try:
-            if pending.meta.get('capture_class')=='TECHNICAL':
+            if pending.meta.get('capture_class')=='TECHNICAL' or pending.meta.get('interaction_mode')==PLAYGROUND:
                 pending.meta['native_task_observation']=outcome;outcome='aborted'
             else:pending.meta['task_outcome']=outcome
             root=pending.finish(outcome,reason)
@@ -196,7 +215,9 @@ class IndividualWorker:
             if self.teacher is not None:self.state['target']=self.teacher.action().tolist()
             if self.capture is not None:self.capture.add(self.env,self.state['target'],annotations={'input_receipt':self.state.get('input_receipt',{})})
             _,_,terminated,truncated,info=self.env.step(self.state['target']);self.state['frames']+=1
-            if terminated or truncated:
+            if (terminated or truncated) and self.state['interaction_mode']==PLAYGROUND:
+                self.state['native_task_observation']={'outcome':info['outcome'],'reason':info['termination_reason'],'simulation_time_s':self.env.elapsed}
+            elif terminated or truncated:
                 technical=self.capture is not None and self.capture.meta.get('capture_class')=='TECHNICAL'
                 self.state.update(paused=True,outcome='technical_check_finished' if technical else info['outcome'],controller='manual');self.teacher=None
                 self.finish_capture(info['outcome'],info['termination_reason'])
