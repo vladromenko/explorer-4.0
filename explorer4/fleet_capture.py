@@ -25,14 +25,16 @@ def entry(identifier):
 
 
 def records():
+    from .fleet_capture_quality import stored
     result=[]
     for path in directory().glob('*/manifest.json'):
         try:
             value=json.loads(path.read_text())
+            value['quality']=stored(path.parent)
             if value['phase']=='recording' and time.time()-value['created_at']>value.get('requested_seconds',60)+150:
                 value={**value,'phase':'interrupted','error':'Процесс не подтвердил завершение записи'}
             result.append(value)
-        except (OSError,ValueError):continue
+        except (OSError,ValueError):pass
     return sorted(result,key=lambda x:x['created_at'],reverse=True)[:50]
 
 

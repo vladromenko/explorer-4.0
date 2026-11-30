@@ -10,12 +10,15 @@ from .sensor_pages import previews
 class ReplayIndex:
     def __init__(self,root):
         self.root=Path(root);self.latest={};self.frames=[];self.start=None;self.previous=None
+        from .fleet_capture_quality import Quality
+        self.quality=Quality()
 
     def observe(self,topic,msg,received_ns):
         parts=topic.split('/')
         if len(parts)!=5 or parts[1:3]!=['explorer3','robots']:return
         robot,key=parts[3:]
         if robot not in ('tank','rosmaster') or key not in ('rgb','depth','scan','scan_rear'):return
+        self.quality.observe(topic,msg,received_ns)
         info={'received_ns':received_ns,'source_timestamp_ns':msg.header.stamp.sec*10**9+msg.header.stamp.nanosec}
         if key in ('rgb','depth'):
             array=decode_image(msg)
@@ -52,5 +55,6 @@ class ReplayIndex:
             if last>self.previous:self.render(last)
         value={'version':1,'source':'official MCAP readback','display_only':True,
             'hardware_synchronized':False,'common_map_calibrated':False,'frames':self.frames}
+        value['quality']=self.quality.save(self.root)
         (self.root/'replay.json').write_text(json.dumps(value,ensure_ascii=False))
         return len(self.frames)
