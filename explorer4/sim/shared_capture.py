@@ -1,4 +1,5 @@
 """One shared-clock capture group using existing robot cameras and native exporters."""
+import copy
 import json
 import subprocess
 import uuid
@@ -30,6 +31,7 @@ class SharedCapture:
             'simulation_world_id':world_id,'timeline_id':timeline_id,'scene':scene,'interaction_mode':interaction_mode,
             'control_owner':owner,'clock':'simulation_monotonic_ns','fps':world.fps,
             'start_world_time_ns':round(float(world.data.time)*1e9),'shared_world_sha256':world.manifest['xml_sha256'],
+            'shared_world_manifest':copy.deepcopy(world.manifest),'shared_world_manifest_scope':'provenance_only_not_policy_observation',
             'synchronization':'All robot cameras/state/actions sample the same paused MjData before its next shared step',
             'storage_receipt':storage,'physical_clock_alignment_claimed':False}
         try:

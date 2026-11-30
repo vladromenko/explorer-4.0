@@ -1,4 +1,5 @@
 """Software fixtures keep shared camera clocks, partial native saves and actors explicit."""
+import copy
 import json
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -25,7 +26,8 @@ def group(monkeypatch,tmp_path):
     monkeypatch.setattr(module,'SimCapture',Capture);monkeypatch.setattr(module,'finalization',Mock())
     monkeypatch.setattr(module,'offline_environment',lambda:{})
     profiles={'so101':'so101_pick_place_sim','rosmaster':'rosmaster_pick_place_sim','tank':'tank_dock_sim'}
-    world=SimpleNamespace(data=SimpleNamespace(time=.05),fps=20,manifest={'xml_sha256':'one-world'},views={})
+    world=SimpleNamespace(data=SimpleNamespace(time=.05),fps=20,manifest={'xml_sha256':'one-world',
+        'room':{'layout_sha256':'layout-a','arrangement':[{'id':'fixture_box','pos':[0,0,.1]}]}},views={})
     for name,source in profiles.items():
         env=SimpleNamespace(profile=source,camera_name='camera_'+name,elapsed=.0335,neutral_action=lambda:[0])
         world.views[name]=SimpleNamespace(env=env,result=None)
@@ -93,3 +95,16 @@ def test_mismatched_partial_camera_counts_are_retained_instead_of_reported_as_co
     run=Mock();monkeypatch.setattr(module.subprocess,'run',run)
     with pytest.raises(ValueError,match='partial'):group.export()
     run.assert_not_called();assert all(cap.root.is_dir() for cap in group.captures.values())
+
+
+def test_recording_freezes_exact_scene_provenance_separately_from_policy_observations(group,monkeypatch,tmp_path):
+    before=copy.deepcopy(group.world.manifest)
+    group.world.manifest['room']['arrangement'][0]['pos'][0]=9
+    group.world.manifest['room']['layout_sha256']='layout-b'
+    group.add({},'so101',{});group.finish('technical_check_finished');native_exports(monkeypatch,group)
+    result=group.export();saved=json.loads((tmp_path/'datasets/sim/groups'/(group.ident+'.json')).read_text())
+    assert result['shared_world_manifest']==saved['shared_world_manifest']==before
+    assert result['shared_world_manifest_scope']=='provenance_only_not_policy_observation'
+    for capture in group.captures.values():
+        assert capture.meta['shared_world_manifest']==before
+        assert 'shared_world_manifest' not in capture.samples[0]['annotations']
