@@ -33,7 +33,8 @@ def require_motion_mode(robot):fleet_config.require_motion(robot,DATA)
 
 def request_guard(robot,on_inhibit=None):
     def guard(request):
-        if request.method not in ('GET','HEAD') and request.url.path!='/stop':
+        camera_only=robot=='tank' and request.url.path in ('/preview/start','/preview/stop')
+        if request.method not in ('GET','HEAD') and request.url.path!='/stop' and not camera_only:
             try:require_motion_mode(robot)
             except PermissionError as exc:
                 import httpx

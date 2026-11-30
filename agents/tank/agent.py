@@ -54,6 +54,7 @@ class Hardware:
         self.lifecycle=threading.RLock()
         self.cancel_start=threading.Event()
         self.board=None;self.camera=None;self.lidar=None
+        self.preview_requested=False
         self.environment=False
         self.node=None;self.ros_thread=None
         self.ros_stop=threading.Event()
@@ -232,6 +233,7 @@ class Hardware:
 
 
     def start_camera(self):
+        if self.camera is not None and self.camera.poll() is None:return
         import cv2
         import numpy as np
         import rclpy
@@ -305,6 +307,40 @@ class Hardware:
             (ROOT/'camera-active.json').write_text(json.dumps({'pid':self.camera.pid,'boot_id':Path('/proc/sys/kernel/random/boot_id').read_text().strip()}))
         finally:
             log.close()
+
+    def preview_status(self):
+        info=self.image_info or {}
+        age=(time.monotonic_ns()-info['received_ns'])/1e6 if info.get('received_ns') else None
+        active=self.camera is not None and self.camera.poll() is None
+        return {'requested':self.preview_requested,'active':active,'frame_age_ms':age,
+                'connected':active and age is not None and 0<=age<=500,
+                'armed':self.armed,'hardware_open':self.board is not None}
+
+    def preview(self,enabled):
+        if not self.lifecycle.acquire(blocking=False):raise RuntimeError('Native lifecycle operation in progress')
+        try:
+            if enabled:
+                marker=ROOT/'handoff-active.json'
+                if not marker.exists() or json.loads(marker.read_text()).get('boot_id')!=Path('/proc/sys/kernel/random/boot_id').read_text().strip():
+                    raise PermissionError('Factory owns the native camera; use its existing shared observer')
+                if self.camera is not None and self.camera.poll() is not None:
+                    errors=[];self._close_camera(errors)
+                    if errors:raise RuntimeError('; '.join(errors))
+                if self.camera is None:
+                    owner=ROOT/'camera-active.json'
+                    if owner.exists():
+                        previous=json.loads(owner.read_text())
+                        if previous.get('boot_id')==Path('/proc/sys/kernel/random/boot_id').read_text().strip() and Path('/proc',str(previous.get('pid'))).exists():
+                            raise RuntimeError('Existing native camera owner must be recovered before opening another')
+                    self.start_camera()
+                self.preview_requested=True
+            else:
+                self.preview_requested=False
+                if self.board is None:
+                    errors=[];self._close_camera(errors)
+                    if errors:raise RuntimeError('; '.join(errors))
+            return self.preview_status()
+        finally:self.lifecycle.release()
 
     def start(self,mode='manual',environment=False,profile=None):
         require_motion_permission(ROOT)
@@ -455,6 +491,20 @@ class Hardware:
         if errors:raise RuntimeError('; '.join(errors))
 
     def _close(self,errors):
+        if not self.preview_requested:self._close_camera(errors)
+        with self.lock:
+            if self.board is not None:
+                board=self.board
+                try:board.close()
+                except Exception as exc:errors.append('Native driver close: '+str(exc))
+                finally:
+                    if getattr(board,'process',None) is None or board.process.poll() is not None:
+                        self.board=None
+            if not errors:(ROOT/'hardware-active.json').unlink(missing_ok=True)
+            self.battery=None;self.battery_time=None
+            self.imu=None;self.imu_time=None
+
+    def _close_camera(self,errors):
         self.ros_stop.set()
         if self.camera is not None:
             try:
@@ -474,18 +524,7 @@ class Hardware:
             try:
                 self.node.destroy_node();self.node=None;rclpy.shutdown()
             except Exception as exc:errors.append('ROS close: '+str(exc))
-        with self.lock:
-            if self.board is not None:
-                board=self.board
-                try:board.close()
-                except Exception as exc:errors.append('Native driver close: '+str(exc))
-                finally:
-                    # Never poll a closed HTTP client; retain the incident, not a dead driver object.
-                    if getattr(board,'process',None) is None or board.process.poll() is not None:
-                        self.board=None
-            if not errors:(ROOT/'hardware-active.json').unlink(missing_ok=True)
-            self.image=None;self.image_info=None;self.battery=None;self.battery_time=None
-            self.imu=None;self.imu_time=None
+        with self.lock:self.image=None;self.image_info=None
 
 
 LIDAR_STATE={'lidar':None,'error':None,'restarts':0}
@@ -521,7 +560,7 @@ async def lifespan(app):
     (ROOT/'agent.pid').write_text(str(os.getpid()))
     keeper=threading.Thread(target=keep_lidar,args=(hardware.done,),daemon=True);keeper.start()
     yield
-    try:hardware.close()
+    try:hardware.preview_requested=False;hardware.close()
     finally:
         hardware.done.set();hardware.watchdog.join(timeout=2);hardware.udev.close()
         if LIDAR_STATE.get('lidar') is not None:
@@ -534,7 +573,7 @@ async def guard(request:Request,call_next):
     if request.client.host not in CONFIG.get('allowed_clients',[]) or not hmac.compare_digest(request.headers.get('X-Explorer-Token',''),CONFIG.get('token','missing')):
         return Response(status_code=403)
     policy=charging_status(ROOT)
-    if request.method not in ('GET','HEAD') and request.url.path!='/stop' and not policy['motion_allowed']:
+    if request.method not in ('GET','HEAD') and request.url.path not in ('/stop','/preview/start','/preview/stop') and not policy['motion_allowed']:
         from fastapi.responses import JSONResponse
         try:hardware.stop(policy['reason'])
         except RuntimeError as exc:return JSONResponse({'detail':str(exc),'motion_policy':policy},status_code=503)
@@ -555,6 +594,16 @@ class SessionStart(BaseModel):
 
 @app.get('/health')
 def health():return hardware.status()
+@app.get('/preview')
+def preview_status():return hardware.preview_status()
+@app.post('/preview/start')
+def start_preview():
+    try:return hardware.preview(True)
+    except (OSError,ValueError,PermissionError,RuntimeError) as exc:raise HTTPException(409,str(exc)) from exc
+@app.post('/preview/stop')
+def stop_preview():
+    try:return hardware.preview(False)
+    except (OSError,ValueError,PermissionError,RuntimeError) as exc:raise HTTPException(409,str(exc)) from exc
 @app.get('/frame.jpg')
 def image():
     with hardware.lock:

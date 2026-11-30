@@ -115,6 +115,23 @@ def install(app):
     def tank():
         return tank_frame()
 
+    @app.post('/api/lab/tank/preview')
+    def tank_preview():
+        import httpx
+        from .tank import client,require_response
+        try:
+            with client() as connection:
+                result=connection.post('/preview/start',timeout=5)
+                require_response(result,'camera preview')
+                return result.json()
+        except RuntimeError as error:
+            if 'Factory owns the native camera' not in str(error):raise HTTPException(409,str(error)) from error
+            try:
+                tank_frame()
+                return {'connected':True,'active':True,'source':'existing_native_observer'}
+            except Exception:raise HTTPException(409,str(error)) from error
+        except (OSError,httpx.HTTPError) as error:raise HTTPException(503,'Native Tank camera preview is unavailable') from error
+
     @app.get('/api/lab/rosmaster/frame.jpg')
     async def rosmaster():
         from .rosmaster_monitor import fetch
