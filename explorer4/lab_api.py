@@ -170,6 +170,8 @@ def install_motion_policy(app):
 
 
 def install_additions(app):
+    from .lab_rooms import install as install_rooms
+    install_rooms(app)
     from .lab_observation import install as install_observation
     install_observation(app)
     from .lab_collection import install as install_collection
