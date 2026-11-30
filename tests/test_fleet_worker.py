@@ -51,6 +51,48 @@ def test_private_scene_selection_clears_held_input_and_snapshot_without_losing_o
     worker.handle.set_model.assert_called_with(worker.world.model,data=worker.world.data)
 
 
+def test_passive_scene_preparation_does_not_need_a_motion_lease_while_loading(worker):
+    previous=worker.world
+    command(worker,'scene',scene='my-room-baseline',view_only=True,view_preparation_id='room-view',expected_input_epoch=worker.input.value)
+    assert worker.lease.owner is None and worker.state['paused']
+    worker.clock[0]=30.;worker.load_scene()
+    assert worker.scene=='my-room-baseline' and worker.state['paused'] and worker.lease.owner is None
+    assert worker.state['view_preparation_id']=='room-view'
+    previous.close.assert_called_once();worker.world.step.assert_not_called()
+    command(worker,'claim',expected_input_epoch=worker.input.value,expected_view_id='room-view')
+    assert worker.lease.owner=='first-operator' and worker.state['paused']
+    worker.world.step.assert_not_called()
+
+
+def test_stop_cancels_passive_scene_preparation_and_never_adopts_late_model(worker,monkeypatch):
+    previous=worker.world
+    command(worker,'scene',scene='my-room-baseline',view_only=True,view_preparation_id='stop-room')
+    replacement=World(scene='my-room-baseline');monkeypatch.setattr(module,'FleetWorld',lambda *_,**__:replacement)
+    original=worker.warm_cameras
+    def stopped_preview(world,selected):
+        image=original(world,selected);command(worker,'release');return image
+    monkeypatch.setattr(worker,'warm_cameras',stopped_preview);worker.load_scene()
+    assert worker.world is previous and worker.scene=='workshop' and worker.state['paused']
+    assert worker.state['view_preparation_id'] is None and worker.lease.owner is None
+    replacement.close.assert_called_once();previous.close.assert_not_called()
+
+
+def test_stale_scene_command_cannot_replace_a_fresh_claim_after_stop(worker):
+    old_epoch=worker.input.value;command(worker,'release');command(worker,'claim')
+    previous=worker.world
+    with pytest.raises(ValueError,match='stopped or changed'):
+        command(worker,'scene',scene='my-room-baseline',view_only=True,view_preparation_id='obsolete',expected_input_epoch=old_epoch)
+    assert worker.world is previous and worker.scene_request is None and worker.lease.owner=='first-operator'
+
+
+def test_foreign_page_cannot_claim_another_pages_prepared_room(worker):
+    command(worker,'scene',scene='my-room-baseline',view_only=True,view_preparation_id='owned-room')
+    worker.load_scene()
+    with pytest.raises(ValueError,match='another page'):
+        worker.command({'command':'claim','operator':'another-operator','expected_input_epoch':worker.input.value,'expected_view_id':'owned-room'})
+    assert worker.lease.owner is None and worker.state['paused']
+
+
 @pytest.mark.parametrize('scene',['my-room-editable','physical-rosmaster','../../private'])
 def test_unavailable_or_unknown_scene_preserves_current_world(worker,scene):
     previous=worker.world

@@ -160,15 +160,26 @@ class FleetWorker:
         name=payload.get('scene');entry=scene_catalog().get(name)
         if not entry or entry.get('available') is not True:
             raise ValueError(entry.get('reason','Unknown scene') if entry else 'Unknown scene')
+        require_claim(payload,self.input.value,self.state['view_preparation_id'],self.state['view_preparation_owner'])
+        view=view_preparation(payload)
         self.pause();self.lease.claim(payload.get('operator'))
-        self.scene_request={'scene':name,'seed':int(payload.get('seed',0)),'operator':payload.get('operator')}
+        self.scene_request={'scene':name,'seed':int(payload.get('seed',0)),'operator':payload.get('operator'),'view_preparation_id':view}
         self.state['requested_scene']=name
+        if view is not None:
+            self.state.update(view_preparation_id=view,view_preparation_owner=payload.get('operator'))
+            self.lease.release(payload.get('operator'))
+
+    def scene_owner(self,request):
+        view=request.get('view_preparation_id')
+        if view is None:return self.lease.owner==request['operator']
+        return (self.lease.owner is None and self.state['view_preparation_id']==view
+                and self.state['view_preparation_owner']==request['operator'])
 
     def load_scene(self):
         with self.guard:
             request=self.scene_request;selected=self.state['selected']
             if request is None:return
-            if self.lease.owner!=request['operator']:
+            if not self.scene_owner(request):
                 self.pause('scene_owner_lost');return
         replacement=None
         try:
@@ -183,7 +194,7 @@ class FleetWorker:
     def replace_scene(self,request,replacement,preview):
         with self.guard:
             self.lease.expire()
-            if self.scene_request is not request or self.lease.owner!=request['operator']:
+            if self.scene_request is not request or not self.scene_owner(request):
                 return False
             previous=self.world;self.world=replacement;self.saved=None
             self.scene=request['scene'];self.scene_request=None;self.last_render=time.monotonic()
