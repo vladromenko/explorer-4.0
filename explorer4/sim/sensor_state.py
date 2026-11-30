@@ -44,4 +44,12 @@ def state(worker):
         'native_capture_timestamp_offset_ns':1,
         'model_sha256':manifest['xml_sha256'],'physical_world_transform_verified':False,
         'robots':{name:robot(model,data,name,value) for name,value in robots.items()},
+        'native_recording':recording(worker),
         'policy_observation_modified':False,'actuation_commands':0}
+
+
+def recording(worker):
+    capture=getattr(worker,'capture',None);shared=hasattr(worker,'world')
+    return {'active':capture is not None,'group_episode_id':getattr(capture,'ident',None) if shared else None,
+        'capture_id':getattr(capture,'ident',None) if not shared else None,
+        'scope':'Native recording identity only; observations and evaluator data are unchanged'}

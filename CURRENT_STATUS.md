@@ -1,6 +1,17 @@
 # Explorer 4.0 current status
 
-## 30 November 2026: simulation observation adapter candidate
+## 30 November 2026 checkpoint: deployed sensor RViz; SIM MCAP in progress
+
+The installed native adapter is `2bc660d4350ce3c934f61db4656908f2b7d18416`; Homebrain serves `dfb2f71282eb39cae1ab3a4b1dff4d2a44775f06`. Source checkpoint changes below are **not installed and not final acceptance**. The original native leader/recovery path, physical driver limits, charging inhibition, datasets and calibration remain preserved.
+
+Actual deployed shared My Room Open RViz, authenticated separate observation view, virtual SO101 shoulder-pan both directions, release/STOP, Close RViz during native recording, and saved group `6cd4e4591c174947aa11d841621c266a` passed. Thirty frames per robot camera were saved, all90decoded and all three videos reopened after page reload. The same writer owner survived closing RViz. The observer did not claim a controller or advance the paused world. Actual DDS delivered25observation/TF/clock topics from the same native MjData;22saved SO101 joint-state samples matched ROS state by exact simulation time. Physical control generations remained unchanged. Diagnostic camera/scan delivery is capped at2Hz wall time and does not establish raw scanner-rate parity.
+
+The current source adds a candidate SIM MCAP adapter to the existing native observation recorder slot, immutable compiled robot visuals, source/world/timeline identities, recorded `/clock`, native recording references, official readback, continuity review and file integrity. Sixteen native capture/continuity software cases and33affected sensor cases passed. A network-disabled Jazzy fixture saved and officially read50messages across25types with simulation time zero retained; that is serialization evidence, **not** an actual simulator recording or deployed replay. Native SIM MCAP under real controls, save/reload/RViz and fault recovery still need execution. Deploy only a compatible Homebrain/native pair after idle checks and complete the real route before claiming it ready.
+
+SO101 physical elbow/manual/leader and Smart Swarm hardware recording remain unqualified in the current attended scope. ROSMASTER's stale producer remains a separate repair; the no-transmit candidate is not installed. Both mobile robots remain charging and inhibited. The latest host restart has no confirmed cause; an older retained console separately shows USB swap read errors. No reboot, swap migration, driver rewrite, recalibration or numerical motion-limit increase was used to pass these checks. Detailed acceptance is maintained in Homebrain's existing matrix and local original evidence; private raw room files, photographs, datasets and calibration are excluded from source publication.
+
+
+## Earlier 30 November: historical simulation observation adapter candidate
 
 The current Homebrain installation retains Explorer adapter `96a0400`. Separate SDK observation helpers are being prepared for that existing simulator. They do not replace its model, integrator, controller, camera owner or native recorder. Twenty-seven isolated software cases and an actual original My Room/MobileArm model check passed: three RGB views, two metric depth rasters, three planar range arrays and both model IMU frames used the same MjData and clock without changing integration state or model RGBA. Depth readout restored RGB mode afterwards. Sampling took 150–155ms; bounded background encoding took 90–95ms for a 1.085MB diagnostic packet. These are candidate model/format measurements, not deployed ROS/RViz, physical calibration or input-under-load acceptance.
 

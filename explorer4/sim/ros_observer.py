@@ -34,6 +34,7 @@ class Observer:
         self.clock=node.create_publisher(Clock,'/clock',QoSProfile(depth=1,reliability=ReliabilityPolicy.RELIABLE))
         self.status=node.create_publisher(String,'/homebrain_sim/status',1)
         self.last_state=None;self.last_subscribers=-1;self.last_packet=None;self.last_packet_time=None
+        self.native_recording=None
 
     def emit(self,robot,key,value):
         if robot not in ('so101','rosmaster','tank') or key not in KEYS:raise ValueError('Only virtual observation topics are allowed')
@@ -43,6 +44,7 @@ class Observer:
 
     def state(self,value):
         from rosgraph_msgs.msg import Clock
+        self.native_recording=value.get('native_recording')
         stamp=value['simulation_time_ns'];clock=Clock();clock.clock.sec=stamp//10**9;clock.clock.nanosec=stamp%10**9;self.clock.publish(clock)
         subscribers=self.node.count_subscribers('/tf')
         if stamp!=self.last_state or subscribers>self.last_subscribers:
@@ -79,6 +81,7 @@ class Observer:
             'kind':self.source.kind,'world_id':self.source.identity[0],'timeline_id':self.source.identity[1],
             'fixed_frame':self.root+'/world','simulation_time_ns':self.last_state,'packet_age_s':age,
             'source_error':self.source.error,'updated_at':time.time(),'use_sim_time':bool(self.node.get_parameter('use_sim_time').value),'physical_actuators':[],
+            'native_recording':self.native_recording,
             'training_eligible':False,'ground_truth_pose_scope':'operator diagnostics, excluded from policy observations',
             'diagnostic_camera_max_wall_hz':2,'published':self.counts}
         text=status_file(value);self.status.publish(String(data=text))

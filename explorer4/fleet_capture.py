@@ -39,6 +39,10 @@ def records():
 
 
 def command(identifier,seconds):
+    path=entry(identifier)/'manifest.json';manifest=json.loads(path.read_text()) if path.is_file() else {}
+    if manifest.get('domain')=='SIM':
+        from .sim.ros_capture_contract import command as sim_command
+        return sim_command(ROOT,entry(identifier),seconds)
     return ['docker','run','--rm','--name','explorer3-capture-'+identifier,
         '--network','host','--user','1000:1000','--read-only','--cap-drop','ALL',
         '--security-opt','no-new-privileges','--tmpfs','/tmp:rw,nosuid,nodev,size=64m',
@@ -49,15 +53,11 @@ def command(identifier,seconds):
         '--seconds',str(seconds)]
 
 
-def start(seconds=30,actor='unknown'):
+def start(seconds=30,actor='unknown',simulation=None):
     global _active
-    from .fleet_live import read_hub_status
     if actor not in ('unknown','human_operator','codex_agent'):raise ValueError('Unknown technical recording actor')
     if type(seconds) is not int or seconds not in (15,30,60):raise ValueError('Выберите 15, 30 или 60 секунд')
-    hub=read_hub_status()
-    if not hub.get('running'):raise ValueError('Общая шина пока не отвечает')
-    if not any(not r.get('error') and r.get('ages_s',{}).get('rgb',99)<2 for r in hub.get('robots',{}).values()):
-        raise ValueError('Нет свежих данных роботов для записи')
+    hub=observation_source(simulation)
     with _lock:
         if _active or any(r['phase']=='recording' for r in records()):raise ValueError('Общая запись уже идёт')
         if shutil.disk_usage(directory()).free<1024**3:raise ValueError('Для записи нужен 1 ГБ свободного места')
@@ -65,13 +65,41 @@ def start(seconds=30,actor='unknown'):
         manifest={'id':identifier,'created_at':time.time(),'requested_seconds':seconds,'phase':'recording',
             'kind':'diagnostic_rosbag','training_eligible':False,'motion_commands_sent':0,
             'common_map_calibrated':False,'initial_hub_status':hub}
-        policy=charging_provenance()
-        manifest.update(capture_class='TECHNICAL',domain='REAL',outcome='unknown',motion_policy=policy,recording_actor=actor,
-            capture_intent='stationary_charging' if all(row['state']=='charging' for row in policy.values()) else 'diagnostic_observation')
+        manifest.update(capture_class='TECHNICAL',outcome='unknown',recording_actor=actor,**provenance(hub,simulation))
+        if simulation is not None:
+            manifest['phase']='preparing';(path/'manifest.json').write_text(json.dumps(manifest,indent=2))
+            try:
+                from .sim.ros_capture_contract import save_visuals
+                manifest['visual_description']=save_visuals(path,hub);manifest['phase']='recording'
+            except Exception as error:
+                manifest.update(phase='failed',error=str(error));(path/'manifest.json').write_text(json.dumps(manifest,indent=2));raise
         (path/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2))
         _active=identifier
         threading.Thread(target=_run,args=(identifier,seconds),daemon=True).start()
     return {'id':identifier,'phase':'recording','actor':actor,'capture_class':'TECHNICAL'}
+
+
+def observation_source(simulation):
+    if simulation is not None:
+        from .sim.ros_capture_contract import prepare
+        return prepare(simulation)
+    from .fleet_live import read_hub_status
+    hub=read_hub_status()
+    if not hub.get('running'):raise ValueError('Общая шина пока не отвечает')
+    if not any(not r.get('error') and r.get('ages_s',{}).get('rgb',99)<2 for r in hub.get('robots',{}).values()):
+        raise ValueError('Нет свежих данных роботов для записи')
+    return hub
+
+
+def provenance(hub,simulation):
+    if simulation is not None:
+        return {'domain':'SIM','kind':'diagnostic_sim_rosbag','sim_observation_context':hub,
+            'capture_intent':'technical_simulation_sensors','physical_actuators':[],
+            'source_clock':'Recorded native /clock; bag log time is host receive UTC',
+            'replay_clock':'Publish the recorded /clock; do not synthesize a second clock'}
+    policy=charging_provenance()
+    return {'domain':'REAL','motion_policy':policy,
+        'capture_intent':'stationary_charging' if all(row['state']=='charging' for row in policy.values()) else 'diagnostic_observation'}
 
 
 def charging_provenance():

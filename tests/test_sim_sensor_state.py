@@ -31,3 +31,11 @@ def test_world_and_timeline_identity_survive_reset_without_reusing_the_old_clock
     worker=fixture_worker();first=sensor_state.state(worker);worker.timeline_id='c'*32
     second=sensor_state.state(worker);assert first['world_id']==second['world_id']
     assert first['timeline_id']!=second['timeline_id'] and first['simulation_time_ns']==second['simulation_time_ns']==0
+
+
+def test_recording_identity_does_not_invent_an_actor_outcome_or_evaluator_state():
+    worker=fixture_worker();worker.capture=SimpleNamespace(ident='c'*32)
+    value=sensor_state.state(worker)['native_recording']
+    assert value['active'] and value['capture_id']=='c'*32 and value['group_episode_id'] is None
+    assert 'actor' not in value and 'outcome' not in value
+    worker.capture=None;assert sensor_state.state(worker)['native_recording']['active'] is False
