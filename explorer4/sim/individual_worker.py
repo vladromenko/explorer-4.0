@@ -264,8 +264,12 @@ class IndividualWorker:
             if started-self.last_render>.15 or self.state['rgb'] is None:
                 self.state['rgb']=self.preview(self.env);self.last_render=started
             self.handle.sync(self.env.model,self.env.data)
+            from .sensor_cache import sample_requested
+            sample_requested(self)
 
     def close(self):
+        from .sensor_cache import close as close_observations
+        close_observations(self)
         with self.guard:self.pause('worker_shutdown')
         self.handle.close();self.env.close()
         for thread in self.saving:thread.join(timeout=60)

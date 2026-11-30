@@ -264,8 +264,12 @@ class FleetWorker:
                 self.state['rgb']=self.preview(self.world,self.state['selected'])
                 self.last_render=started
             self.handle.sync(self.world.model,self.world.data)
+            from .sensor_cache import sample_requested
+            sample_requested(self)
 
     def close(self):
+        from .sensor_cache import close as close_observations
+        close_observations(self)
         with self.guard:
             self.pause();self.handle.close();self.world.close()
         for thread in self.saving:thread.join(timeout=60)
@@ -324,6 +328,8 @@ def handler(worker):
             self.end_headers();self.wfile.write(body)
 
         def do_GET(self):
+            from .sensor_http import get as observation
+            if observation(self,worker):return
             with worker.guard:self.respond(200,worker.status())
 
         def do_POST(self):
