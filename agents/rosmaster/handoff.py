@@ -30,6 +30,21 @@ class Handoff:
         return {'saved':saved,'own_camera':active(CAMERA),
                 'original_services':{name:active(name) for name in SERVICES}}
 
+    def recover_pending(self):
+        """Reconcile a failed handoff only before an explicit, runtime-free acquire."""
+        if not self.path.exists():return {'restored':False,'reason':'No saved ownership'}
+        saved=json.loads(self.path.read_text())
+        if saved['boot_id']!=self.boot:return {'restored':False,'reason':'Previous boot snapshot'}
+        owners=subprocess.run(['fuser','/dev/ttyUSB0'],capture_output=True,text=True,timeout=3)
+        if owners.returncode not in (0,1):raise RuntimeError('Невозможно проверить владельца serial')
+        pids=set(owners.stdout.split())
+        if pids:
+            bridge=unit('show','rosmaster-bridge.service','--property=MainPID','--value')
+            pid=bridge.stdout.strip()
+            if bridge.returncode or not pid.isdigit() or int(pid)<=0 or pids!={pid}:
+                raise RuntimeError('Serial занят другим владельцем; снимок передачи сохранён')
+        return self.restore()
+
     def enter(self):
         if self.path.exists():
             saved=json.loads(self.path.read_text())

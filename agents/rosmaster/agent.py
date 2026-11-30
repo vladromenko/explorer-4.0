@@ -160,13 +160,15 @@ def acquire():
         from runtime import Runtime
         handoff=Handoff(ROOT)
         try:
+            handoff.recover_pending()
             handoff.enter()
-            candidate=Runtime(ROOT)
+            candidate=None
             try:
+                candidate=Runtime(ROOT)
                 candidate.start()
                 candidate.wait_ready()
             except Exception:
-                candidate.close()
+                if candidate is not None:candidate.close()
                 handoff.restore()
                 raise
             runtime=candidate
