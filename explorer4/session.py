@@ -127,13 +127,14 @@ class Session:
                 from .trials import require_physical,ReplayActions,PolicyActions
                 require_physical(self.trial_plan)
                 provider=(ReplayActions if self.trial_plan['kind']=='replay' else PolicyActions)(self.trial_plan)
-            if profile(name)['robot']=='tank':
+            tank_mode=self.trial_plan['kind'] if self.trial_plan else ('policy' if self.autonomous else 'manual')
+            if profile(name)['robot']=='tank' and tank_mode!='manual':
                 if self.control.expired():raise InterruptedError('STOP before Tank handoff')
                 from .tank_handoff import invoke
                 invoke('enter')
                 if self.control.expired():raise InterruptedError('STOP during Tank handoff')
             source=(HardwareSource(teleoperate=not bool(provider)) if name=='so101_pick_place'
-                    else TankSource(self.control,mode=self.trial_plan['kind'] if self.trial_plan else ('policy' if self.autonomous else 'manual'),
+                    else TankSource(self.control,mode=tank_mode,
                                     environment=bool(profile(name).get('environment_channels'))))
             provenance=source.start(explicit_user_start=True,stop=self.control.expired)
             if name == 'so101_pick_place' and writer is not None and not self.trial_plan:

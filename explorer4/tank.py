@@ -132,7 +132,7 @@ class TankSource:
         request={'mode':self.mode,'profile':'tank_dock_rgbd_lidar' if self.environment else 'tank_dock'}
         if self.environment:request['environment']=True
         r=self.http.post('/session',json=request,timeout=20)
-        if r.status_code==409 and 'Factory control' in str(r.json().get('detail','')):
+        if self.mode!='manual' and r.status_code==409 and 'Factory control' in str(r.json().get('detail','')):
             # The factory app still owns the board (e.g. after a reboot): hand it over automatically.
             from .tank_handoff import invoke
             invoke('enter')
