@@ -43,6 +43,41 @@ dataset recording. They are technical checks, not training demonstrations or
 scientific experiment successes. Earlier failed checks were retained in private
 incident evidence rather than relabelled as successful movement.
 
+## Idle camera recovery
+
+The actual common front-camera route calls the native Explorer frame endpoint.
+That endpoint first reads the existing passive sensor observer, then attempts the
+active agent frame. A missing preview-start endpoint alone did not explain the
+idle failure.
+
+The native idle endpoint initially returned unavailable. Both existing observer
+instances were running and responding, but their RGB source and receipt stamps
+were over an hour old while IMU, IR and camera-info messages remained current.
+No stored callback error explained the stalled large-image stream. Rejecting
+those frames was correct.
+
+After preserving source/configuration identities and process evidence, only the
+first existing read-only observer was restarted. Its metadata declared read-only
+operation with zero motion commands, and its source contains subscriptions rather
+than motor control. Current RGB messages resumed; the actual native idle frame
+endpoint returned JPEG with a conservative age of approximately 265ms and the
+original camera message timestamp. Factory camera, board, controller, lidar and
+network processes retained their identities. The second observer was left alone.
+No source, configuration, controller or freshness threshold changed.
+
+The factory web-video snapshot was investigated but not added as a substitute.
+Its timestamp is a web-server ROS callback time, not the camera message's source
+stamp; cached re-emission can receive a new server timestamp. It must not be used
+to invent acquisition freshness. The existing observer preserves the real message
+header and clock metadata, so its recovery avoided that ambiguity.
+
+The exact reason that the observer's large-image reader stopped receiving was
+not proven. If it recurs, preserve per-stream source/receipt ages, callback errors,
+producer/subscriber identities and QoS before another passive-reader recovery.
+Do not restart the motor controller or weaken source-age validation to hide it.
+Authenticated common-route and visible user-interface verification are separate
+from the native endpoint result and must be recorded explicitly.
+
 ## Remaining connection failure
 
 An intermittent fresh HTTP connection exceeded the existing 0.25s connection
