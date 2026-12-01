@@ -1,0 +1,106 @@
+From be06c037ad38fa867853578a3c1e06e8f579ea51 Mon Sep 17 00:00:00 2001
+From: vladromenko <72667229+vladromenko@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 06:23:26 +0300
+Subject: [PATCH] Preserve ROS image observations with reliable gateway QoS
+
+---
+ explorer3/ros2_hub.py        |  4 ++-
+ tests/test_ros2_image_qos.py | 65 ++++++++++++++++++++++++++++++++++++
+ 2 files changed, 68 insertions(+), 1 deletion(-)
+ create mode 100644 tests/test_ros2_image_qos.py
+
+diff --git a/explorer3/ros2_hub.py b/explorer3/ros2_hub.py
+index a0e7f67..54b683e 100644
+--- a/explorer3/ros2_hub.py
++++ b/explorer3/ros2_hub.py
+@@ -69,13 +69,15 @@ class Gateway:
+         from tf2_ros import StaticTransformBroadcaster
+         self.node=node;self.publishers={};self.seen={};self.tf_seen={}
+         self.qos=QoSProfile(depth=2,reliability=ReliabilityPolicy.BEST_EFFORT)
++        self.image_qos=QoSProfile(depth=2,reliability=ReliabilityPolicy.RELIABLE)
+         self.state_pub=node.create_publisher(String,'/explorer3/fleet/status',QoSProfile(depth=1,
+             reliability=ReliabilityPolicy.RELIABLE,durability=DurabilityPolicy.TRANSIENT_LOCAL))
+         self.static=StaticTransformBroadcaster(node)
+ 
+     def emit(self,robot,key,msg):
+         topic=f'/explorer3/robots/{robot}/{key}'
+-        if topic not in self.publishers:self.publishers[topic]=self.node.create_publisher(type(msg),topic,self.qos)
++        qos=self.image_qos if key in ('rgb','depth','ir') else self.qos
++        if topic not in self.publishers:self.publishers[topic]=self.node.create_publisher(type(msg),topic,qos)
+         self.publishers[topic].publish(msg)
+ 
+     def publish_packet(self,robot,packet,clock):
+diff --git a/tests/test_ros2_image_qos.py b/tests/test_ros2_image_qos.py
+new file mode 100644
+index 0000000..60e0648
+--- /dev/null
++++ b/tests/test_ros2_image_qos.py
+@@ -0,0 +1,65 @@
++"""Exercise the actual Gateway QoS selection without ROS/device acquisition."""
++import ast
++import sys
++import types
++import unittest
++from pathlib import Path
++from unittest.mock import patch
++
++try:
++    from rclpy.qos import ReliabilityPolicy,DurabilityPolicy
++except ImportError:
++    ReliabilityPolicy=None
++
++
++class Publisher:
++    def __init__(self,qos):
++        self.qos=qos
++        self.messages=[]
++
++    def publish(self,msg):
++        self.messages.append(msg)
++
++
++class Node:
++    def create_publisher(self,kind,topic,qos):
++        return Publisher(qos)
++
++
++def gateway():
++    path=Path(__file__).parents[1]/'explorer3/ros2_hub.py'
++    tree=ast.parse(path.read_text())
++    definition=next(item for item in tree.body if isinstance(item,ast.ClassDef) and item.name=='Gateway')
++    namespace={}
++    exec(compile(ast.Module(body=[definition],type_ignores=[]),str(path),'exec'),namespace)
++    tf=types.SimpleNamespace(StaticTransformBroadcaster=lambda node:None)
++    with patch.dict(sys.modules,{'tf2_ros':tf}):
++        return namespace['Gateway'](Node())
++
++
++@unittest.skipIf(ReliabilityPolicy is None,'Run the QoS contract in the existing Jazzy image')
++class ImageQoSContract(unittest.TestCase):
++    def test_only_images_offer_reliable_without_deepening_queues(self):
++        target=gateway()
++        for key in ('rgb','depth','ir','rgb_info','depth_info','scan','imu','servo_feedback_rad','cloud_display','battery'):
++            target.emit('rosmaster',key,object())
++            pub=target.publishers['/explorer3/robots/rosmaster/'+key]
++            expected=ReliabilityPolicy.RELIABLE if key in ('rgb','depth','ir') else ReliabilityPolicy.BEST_EFFORT
++            self.assertEqual(pub.qos.reliability,expected)
++            self.assertEqual(pub.qos.depth,2)
++            self.assertEqual(len(pub.messages),1)
++
++    def test_cached_image_publishers_and_status_policy_are_preserved(self):
++        target=gateway()
++        target.emit('rosmaster','rgb',object())
++        original=target.publishers['/explorer3/robots/rosmaster/rgb']
++        target.emit('rosmaster','rgb',object())
++        self.assertIs(target.publishers['/explorer3/robots/rosmaster/rgb'],original)
++        self.assertEqual(len(original.messages),2)
++        self.assertEqual(target.state_pub.qos.reliability,ReliabilityPolicy.RELIABLE)
++        self.assertEqual(target.state_pub.qos.durability,DurabilityPolicy.TRANSIENT_LOCAL)
++        self.assertEqual(target.state_pub.qos.depth,1)
++
++
++if __name__=='__main__':
++    unittest.main()
+-- 
+2.43.0
+

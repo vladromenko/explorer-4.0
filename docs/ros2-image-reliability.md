@@ -29,7 +29,7 @@ Effort loss counts can vary between runs.
 ## Coordinated source changes
 
 The authoritative gateway change is in
-[`explorer-3.0` commit be06c037ad38fa867853578a3c1e06e8f579ea51](https://github.com/vladromenko/explorer-3.0/commit/be06c037ad38fa867853578a3c1e06e8f579ea51),
+`explorer-3.0` local scoped commit `be06c037ad38fa867853578a3c1e06e8f579ea51`, available as the [exact reviewable patch](patches/ros2-gateway-image-reliability.patch),
 based on `38366ddfa86b4860cf3a37b5b79a0c7673ff47a3`. It offers Reliable QoS only
 for RGB, depth and IR, retaining publisher depth 2. This repository's capture
 counterpart is based on `99b2babf4cb2f547fdbf85e6579a578bcf7824e4`: it copies
@@ -79,3 +79,12 @@ inside Jazzy; a host without `rclpy` explicitly skips these contracts.
   describes SensorData loss tradeoffs and publisher/subscriber compatibility.
 - [Fast DDS UDP transport](https://fast-dds.docs.eprosima.com/en/2.14.x/fastdds/transport/udp/udp.html)
   describes the existing UDP transport. This change does not alter its profiles.
+
+
+## Installed verification
+
+The existing read-only gateway received only its image-QoS patch; the native capture backend received only the matching subscriber script. Original dirty work and staging were preserved. The final graph probe used the existing ROS environment and a separate, unprefixed diagnostic participant. Earlier probe attempts lacked the ROS environment and then inherited the publisher's fixed participant prefix; both installation attempts automatically restored the original files while no capture was active. No native data were deleted.
+
+Actual hardware stationary capture `df32d66e07b54bfa9fb42f75500d59ff` saved 30.056 seconds with55 RGB and55 depth samples. The unchanged native quality checker returned accepted_technical with no gap issues. The raw MCAP readback passed. This is diagnostic evidence with no motor command or training admission. The higher retained image count produced two native64MiB bag chunks; the separate Homebrain view adapter's one-file assumption was exposed and is being corrected independently. Do not equate complete raw save with a verified replay.
+
+The configured legacy repository URL was not available to the current Git credentials. Its exact scoped gateway commit is therefore preserved in the patch above for review in this authorized repository, together with the local isolated worktree; the active legacy branch was not switched or reset.
