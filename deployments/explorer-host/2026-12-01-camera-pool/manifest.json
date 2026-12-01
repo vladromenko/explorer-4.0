@@ -1,0 +1,23 @@
+{
+  "scope": "Passive preview HTTP client reuse only; no controller, acquisition, firmware or limits change.",
+  "canonical_base_revision": "2cdb4869985264d7baefdec9b2303a5ea712e0eb",
+  "hashes": {
+    "runtime_before": "89f9a35d1b1906232f29eec76fbcab32ed98474d44f62fdf010786fb01f70901",
+    "runtime_candidate": "e198aceeaaaa304939976ea53a0e3caf6c01922825b1ffcae3985f624f59b419",
+    "canonical_after": "fbbc0f6f00f9b0c3ebbaf415b5b92201cec87beffad2efce1fd4f792c005e6cc"
+  },
+  "files": {
+    "lab_observation.before.py": "89f9a35d1b1906232f29eec76fbcab32ed98474d44f62fdf010786fb01f70901",
+    "lab_observation.py": "e198aceeaaaa304939976ea53a0e3caf6c01922825b1ffcae3985f624f59b419",
+    "pool-only.patch": "df72419894a42ff91aa3267302647eea2eb58d4f89b5a7566ebc0c660b1052f2"
+  },
+  "runtime_variant": "Preserves absence of canonical preview POST route; local_work untouched.",
+  "timeouts_seconds": {
+    "connect": 0.2,
+    "read": 0.35
+  },
+  "source_age_limit_ms": 500,
+  "tests": "26passed canonical and26passed exactruntime overlay, independently reviewed",
+  "deployment": "Activated exactruntime e198acee... through one hostmodule atomicreplace and owncentralUI restart; no robot service changes. Authenticated common-route stability checked separately.",
+  "live_acceptance": "BLOCKED: post-activation common camera request timed out while Tank also became unreachable via DNS/neighbor discovery/pinned SSH. No live PASS claimed; no blind rollback or address rebinding."
+}

@@ -11,6 +11,12 @@ from explorer4 import lab_observation as observation
 def blocked_network(monkeypatch):
     monkeypatch.setattr(socket.socket,'connect',lambda *args:pytest.fail('Outbound socket is blocked'))
     monkeypatch.setattr(observation.time,'monotonic_ns',lambda:1_000_000_000)
+    from explorer4 import local_work
+    observation.close_observer_clients()
+    monkeypatch.setattr(observation,'_OBSERVER_POOL_CLOSED',False)
+    monkeypatch.setattr(local_work,'require_hardware_mode',lambda robot:None)
+    yield
+    observation.close_observer_clients()
 
 
 def packet():
@@ -71,7 +77,7 @@ def test_stale_primary_uses_existing_alternate_observer_without_control(monkeypa
     monkeypatch.setattr(tank,'client',lambda:pytest.fail('Fresh observer preview must not open a control connection'))
     response = observation.tank_frame()
     assert json.loads(response.headers['X-Frame-Metadata'])['observer_source']=='isolated_observer'
-    assert calls == [('open','tank',False),('close',False),('open','tank',True),('close',True)]
+    assert calls == [('open','tank',False),('close',False),('open','tank',True)]
 
 
 def test_missing_observers_can_use_fresh_existing_agent_frame(monkeypatch):

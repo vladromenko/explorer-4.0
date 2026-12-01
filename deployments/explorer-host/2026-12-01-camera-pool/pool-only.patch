@@ -1,0 +1,98 @@
+--- a/explorer4/lab_observation.py
++++ b/explorer4/lab_observation.py
+@@ -1,6 +1,7 @@
+ """Read-only native frames, with original source clock and conservative age."""
+ import json
+ import time
++import threading
+ from fastapi import HTTPException
+ from fastapi.responses import Response
+ 
+@@ -75,21 +76,65 @@
+         'X-Frame-Metadata':json.dumps(metadata)})
+ 
+ 
++_OBSERVER_CLIENTS = {}
++_OBSERVER_POOL_LOCK = threading.RLock()
++_OBSERVER_POOL_CLOSED = False
++
++
++def _observer_preview(robot, isolated):
++    import httpx
++    from .local_work import require_hardware_mode
++    from .sensors import SensorClient
++    with _OBSERVER_POOL_LOCK:
++        if _OBSERVER_POOL_CLOSED:
++            raise OSError('Passive preview pool is shutting down')
++        entry = _OBSERVER_CLIENTS.setdefault((robot, isolated),
++            {'lock': threading.RLock(), 'client': None, 'closed': False})
++    with entry['lock']:
++        try:
++            if entry['closed'] or _OBSERVER_POOL_CLOSED:
++                raise OSError('Passive preview reader is closed')
++            require_hardware_mode(robot)
++            if entry['client'] is None:
++                entry['client'] = SensorClient(robot=robot, isolated=isolated)
++                entry['client'].http.timeout = httpx.Timeout(.35, connect=.2)
++            packet = entry['client'].snapshot(only=('rgb',))
++            return observer_response(packet, robot,
++                'isolated_observer' if isolated else 'native_observer')
++        except (OSError, ValueError, KeyError, TypeError, httpx.HTTPError):
++            client, entry['client'] = entry['client'], None
++            if client:
++                client.close()
++            raise
++
++
++def close_observer_clients():
++    global _OBSERVER_POOL_CLOSED
++    with _OBSERVER_POOL_LOCK:
++        _OBSERVER_POOL_CLOSED = True
++        entries = tuple(_OBSERVER_CLIENTS.values())
++        _OBSERVER_CLIENTS.clear()
++    errors = []
++    for entry in entries:
++        with entry['lock']:
++            entry['closed'] = True
++            client, entry['client'] = entry['client'], None
++            if client:
++                try:
++                    client.close()
++                except Exception as error:
++                    errors.append(error)
++    if errors:
++        raise RuntimeError('Passive preview shutdown: ' + str(errors[0])) from errors[0]
++
++
+ def observer_frame(robot):
+     import httpx
+-    from .sensors import SensorClient
+-    for isolated in (False,True):
+-        connection = None
++    for isolated in (False, True):
+         try:
+-            connection = SensorClient(robot=robot,isolated=isolated)
+-            connection.http.timeout = httpx.Timeout(.35,connect=.2)
+-            packet = connection.snapshot(only=('rgb',))
+-            return observer_response(packet,robot,'isolated_observer' if isolated else 'native_observer')
+-        except (OSError,ValueError,KeyError,TypeError,httpx.HTTPError):
++            return _observer_preview(robot, isolated)
++        except (OSError, ValueError, KeyError, TypeError, httpx.HTTPError):
+             pass
+-        finally:
+-            if connection:
+-                connection.close()
+     raise ValueError('No fresh authorized '+robot+' observer camera')
+ 
+ 
+@@ -111,6 +156,10 @@
+ def install(app):
+     from .lab_lidar import install as install_lidar
+     install_lidar(app)
++    if hasattr(app, 'on_shutdown'):
++        app.on_shutdown(close_observer_clients)
++    else:
++        app.router.add_event_handler('shutdown', close_observer_clients)
+     @app.get('/api/lab/tank/frame.jpg')
+     def tank():
+         return tank_frame()

@@ -78,6 +78,45 @@ Do not restart the motor controller or weaken source-age validation to hide it.
 Authenticated common-route and visible user-interface verification are separate
 from the native endpoint result and must be recorded explicitly.
 
+## Per-frame HTTP delivery boundary
+
+A later authenticated common-frame request still failed despite the recovered
+observer receiving current RGB. Exact existing-client tracing then captured two
+TCP connection attempts reaching the unchanged 0.2s preview connect deadline.
+Another request spent about 478ms connecting and receiving data; conservative
+frame age reached about 607ms and was correctly rejected. The existing observer
+already sends JPEG-compressed RGB in its snapshot container, so this was not raw
+RGB bandwidth or a need for a new camera endpoint.
+
+The narrow host correction retains existing passive SensorClient HTTP connections
+per robot and observer instance rather than closing every connection after every
+frame. It caches no frames. Each read checks physical-mode admission again inside
+its per-key lock; original source-clock, robot identity and 500ms age validation
+remain unchanged. Network or validation failure closes and invalidates that client.
+Shutdown denies queued new reads, waits for admitted reads and attempts to close
+all clients. Existing connect/read deadlines remain 0.2s/0.35s.
+
+The canonical source retains its separate pending preview route. The
+[exact runtime overlay](../../deployments/explorer-host/2026-12-01-camera-pool/manifest.json)
+contains only the pool change against the installed module and preserves that
+route's absence; unrelated runtime files are not included. Tests cover real
+SensorClient/HTTP parsing and reuse, distinct robot/observer keys, current admission,
+source-age rejection, failed-client invalidation, concurrency and shutdown races.
+The pool module was activated after independent software review, but its actual
+common-route check timed out rather than passing. Native control health/status
+remained responsive. At that point name resolution failed, the last known peer
+did not answer ICMP or pinned-identity SSH, and neighbor discovery was incomplete.
+The robot was unreachable independently of the camera pool. No new pool deadlock
+was established, and the code was not rolled back or rebound to an unverified
+address. Network/power availability needs a physical check before live camera
+verification can continue.
+
+The earlier TCP trace alone did not distinguish cold-connection latency from
+beginning device unavailability. Connection reuse is a software improvement,
+not proof that either underlying condition is cured. Both canonical and exact
+runtime-overlay variants passed 26 tests under independent review; this is not
+a live camera PASS or a visible-interface acceptance result.
+
 ## Remaining connection failure
 
 An intermittent fresh HTTP connection exceeded the existing 0.25s connection
@@ -102,7 +141,10 @@ original setting was restored. No persistent network configuration changed.
 
 ## Next work, in order
 
-1. On a concrete recurrence, capture the failing endpoint and request phase,
+1. Restore and verify the actual peer identity and native read-only health after
+   the pending physical availability check. Do not bind configuration to a stale
+   address. Repeat authenticated common camera requests only after reachability
+   returns. On a concrete connection recurrence, capture the endpoint and phase,
    resolver timing, and SYN/SYN-ACK timing with headers only. Compare a cold
    connection with a reused connection under the same idle interval. Keep the
    existing deadline and motor watchdog unchanged.
