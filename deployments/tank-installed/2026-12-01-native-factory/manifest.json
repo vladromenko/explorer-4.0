@@ -1,0 +1,23 @@
+{
+  "scope": "Complete installed agent.py and factory_manual.py, matching independently reviewed deployed source. Unchanged dependencies are supplied by baseline commit. Not a complete operating-system image.",
+  "baseline_revision": "89bba26780619ddec7355da60c7b57a006711daf",
+  "host_consumer_revision": "d68908011f4db4306db5b1240a64d0b56e5dae88",
+  "onboard_source_variant_is_not_canonical_agent": "This snapshot preserves the deployed89-based agent; canonical agents/tank/agent.py retains its independent newer overlays.",
+  "files": {
+    "agent.py": "a5b9270d8c1c265e7de304c3a03a455bc3103dea141b31f56738d8efec4f08d1",
+    "factory_manual.py": "99ebe471536a499e6bcd75a7777e1dafe61f7ce6199bc433ffc836f6af644ba3",
+    "test_factory_manual.py": "31b86ae35d0542d6e601904e22c2bf923b163f9f6d0dec6aaf89bc1008f40e6e",
+    "limits.installed.json": "fba34d71e7fd9c03ad42e44a045d585aec8031105ce1c81733ae963628524a38",
+    "from-live89.patch": "7b35b40df99fad2b007ae6c072c03df9776ea3601c275cf28e6e69911e17a162",
+    "fixtures/controller/odom_publisher_node.py": "e99e5d8ae07b923fd6b024735767607b3e1f32689fffff69cd8c62ad066f128c",
+    "fixtures/controller/mecanum.py": "c44b094d0bad26568fb7946327955131680679c438c1539ab9df1ce550f88fa9"
+  },
+  "test_counts": {
+    "installed_agent_boundary": 23,
+    "host_consumer_and_existing_source": 33
+  },
+  "deployment": "Read-only source snapshot; do not execute or deploy as a side effect of review.",
+  "firmware": "Unchanged; no firmware payload or maintenance writer included.",
+  "dependency_note": "Unchanged agent modules come from baseline; original factory callback/geometry source fixtures are included; installed ROS/vendor hardware dependencies are not an OS image.",
+  "isolated_reproduction": "Passed23tests after git archive baseline + apply patch + original factory fixtures + installed nonsecret limits; no hardware/network activity"
+}
