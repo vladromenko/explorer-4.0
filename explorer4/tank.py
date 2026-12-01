@@ -279,12 +279,20 @@ class TankSource:
         require_response(response,'команда')
         sent=response.json()
         self.provenance['last_command_attempt']['accepted']=True
+        factory_transport = sent.get('transport') == 'factory_ros_cmd_vel'
+        motor_targets = None if factory_transport else sent['motor_targets_rps']
         return {'action':sent['action'],'requested_action':intent,
                 'motion_paused':bool(hold) or sent.get('motion_paused',False),'pause_reason':hold or sent.get('pause_reason'),
                 'action_send_start_ns':a,'action_send_end_ns':b,'action_acknowledged':False,
                 'agent_accepted_command':True,'agent_autonomy_guard':sent.get('autonomous_guard'),
-                'robot_serial_send_start_ns':sent['send_start_ns'],
-                'robot_serial_send_end_ns':sent['send_end_ns'],'motor_targets_rps':sent['motor_targets_rps']}
+                'robot_transport_send_start_ns':sent['send_start_ns'],
+                'robot_transport_send_end_ns':sent['send_end_ns'],
+                'robot_control_transport':sent.get('transport','native_driver'),
+                'robot_control_topic':sent.get('topic'),
+                'dds_transport_acknowledged':sent.get('dds_transport_acknowledged',False),
+                'robot_serial_send_start_ns':None if factory_transport else sent['send_start_ns'],
+                'robot_serial_send_end_ns':None if factory_transport else sent['send_end_ns'],
+                'motor_targets_rps':motor_targets}
 
     def sample(self,index,stop=lambda:False):
         if stop():raise InterruptedError('STOP before observation')
