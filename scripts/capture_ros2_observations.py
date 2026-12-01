@@ -6,6 +6,17 @@ import time
 from pathlib import Path
 
 
+def subscription_qos(topic):
+    from copy import copy
+    from rclpy.qos import qos_profile_sensor_data,QoSProfile,DurabilityPolicy,ReliabilityPolicy
+    if topic=='/tf_static':
+        return QoSProfile(depth=100,durability=DurabilityPolicy.TRANSIENT_LOCAL,reliability=ReliabilityPolicy.RELIABLE)
+    image=topic.endswith(('/rgb','/depth','/ir'))
+    qos=copy(qos_profile_sensor_data) if image else qos_profile_sensor_data
+    if image:qos.reliability=ReliabilityPolicy.RELIABLE
+    return qos
+
+
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--seconds',type=int,choices=(15,30,60),required=True)
     args=parser.parse_args()
@@ -13,7 +24,6 @@ def main():
         raise RuntimeError('Capture requires isolated Homebrain Jazzy domain 73')
     import rclpy
     from rclpy.serialization import serialize_message,deserialize_message
-    from rclpy.qos import qos_profile_sensor_data,QoSProfile,DurabilityPolicy,ReliabilityPolicy
     from rosidl_runtime_py.utilities import get_message
     import rosbag2_py
     root=Path('/capture');manifest=json.loads((root/'manifest.json').read_text())
@@ -42,7 +52,7 @@ def main():
         if topic=='/explorer3/fleet/status' and len(status_samples)<600:status_samples.append(json.loads(msg.data))
     for index,(topic,kind) in enumerate(topics.items(),1):
         writer.create_topic(rosbag2_py.TopicMetadata(id=index,name=topic,type=kind,serialization_format='cdr'))
-        qos=QoSProfile(depth=100,durability=DurabilityPolicy.TRANSIENT_LOCAL,reliability=ReliabilityPolicy.RELIABLE) if topic=='/tf_static' else qos_profile_sensor_data
+        qos=subscription_qos(topic)
         node.create_subscription(get_message(kind),topic,lambda msg,t=topic:receive(t,msg),qos)
     start=time.monotonic()
     try:
