@@ -1,0 +1,59 @@
+{
+  "schema": "explorer.native.local-packaging-overlay.v1",
+  "recorded_utc": "2026-12-01T02:17:44.632608+00:00",
+  "scope": "Local Jetson ROSMASTER packaging reconciliation only; not a new running native revision or physical acceptance",
+  "installed_baseline_revision": "89bba26780619ddec7355da60c7b57a006711daf",
+  "installed_has_existing_uncommitted_overlay": true,
+  "claims_complete_installed_HEAD": false,
+  "reviewed_source_revision": "0af6bcaa6c08eeffe13512521134d95e9fe93973",
+  "applied_change_revision": "ae2ac39ee80ea2595c0db8ff57ba8faf46487794",
+  "applied_patch_sha256": "8a1632fae5b3870590b57a9eafe6d5440ad9a82e37ced443ac38c6c230c3bac8",
+  "files": {
+    "agents/rosmaster/agent.py": {
+      "before_sha256": "23cf19e3802c29599663254350ee422da94fbb7460a03e7b852c291f1c6eb8a8",
+      "after_sha256": "98e2fb1257641914f25d799bcbbcc4b808f7e4ba7c83c73282f6660ea2e36ce7"
+    },
+    "agents/rosmaster/handoff.py": {
+      "before_sha256": "902fddd3e041373e5cd4e54ddacd6dbc09c54d102e5fa59247719e8372f72960",
+      "after_sha256": "6def99c35317772b5a21b910c1b6945776cc714747a0a946388febbac7318417"
+    }
+  },
+  "change": "Apply only existing pending-handoff recovery and Runtime constructor rollback. The review source already contains this change; no native controller or motor code was changed.",
+  "preservation": {
+    "all_other_saved_dirty_files_byte_unchanged": true,
+    "staged_diff_byte_unchanged": true,
+    "original_dirty_diff_and_two_file_backups_preserved_privately": true,
+    "protected_sha256": {
+      "agents/rosmaster/charging_policy.py": "c7cae2a4dc69542002dea7f61b50049e94235d052793e4ff7d73c86372b97304",
+      "agents/rosmaster/so101_leader_kinematics.json": "80406204562b8bdda26abb39b7a6084d9d64391fcaa6d0f22ebc44850237f909",
+      "agents/rosmaster/runtime.py": "40b2fd118d30dcef4dbe9169adfe23bc366a531315bd723405334fbd050ea0ea",
+      "agents/rosmaster/leased_core.py": "79aa54be79c92cd19252dbd5e1cb58cc5b8169531c879f63e313a0c713665382",
+      "agents/rosmaster/control_adapter.py": "dd9e13924737642cb763f1ef33ff3bb315230471694c9c4bc6a39c089a99a7ad"
+    }
+  },
+  "verification": {
+    "before_two_regressions_failed": true,
+    "after": {
+      "installed_handoff_warm_operator": {
+        "tests": 19,
+        "failures": 0,
+        "errors": 0
+      },
+      "installed_ros_charging_preservation": {
+        "tests": 5,
+        "failures": 0,
+        "errors": 0
+      }
+    },
+    "tests_imported_installed_handoff_and_operator_paths": true,
+    "saved_service_restore_and_foreign_owner_guards_preserved": true
+  },
+  "remote": {
+    "copied_or_changed": false,
+    "service_or_device_operation": false,
+    "previous_readonly_agent_sha256": "b0a332c343ed0ddf4f39640578d3612b05a7acd296b0c886574adfdde77396b6",
+    "previous_readonly_handoff_sha256": "28fe597ed271f58564b9bb456dfd93cfdbb3e6e4d23e32a4e5ebe75924df9a0b",
+    "note": "Remote recovery already matches the recorded ae2 installation. Different local full-file hashes retain independently installed charging handling; this receipt does not authorize or claim a remote deployment."
+  },
+  "physical_acceptance": false
+}
